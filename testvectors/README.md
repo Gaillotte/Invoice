@@ -1,6 +1,6 @@
 # ML-KEM test-vector database
 
-`mlkem_vectors.sqlite.xz` is a SQLite database of 10,827 public test vectors for ML-KEM (FIPS 203), collected from four sources and stored in one schema. It covers ML-KEM-512, -768 and -1024, positive and negative cases.
+`mlkem_vectors.sqlite.xz` is a SQLite database of 10,830 public test vectors for ML-KEM (FIPS 203), collected from four sources and stored in one schema. It covers ML-KEM-512, -768 and -1024, positive and negative cases.
 
 ```sh
 xz -dk mlkem_vectors.sqlite.xz          # gives mlkem_vectors.sqlite (49 MB)
@@ -20,7 +20,7 @@ The build needs only Python 3 and git. It checks every byte length and fails on 
 | Source | Commit | Vectors | What it covers |
 | --- | --- | ---: | --- |
 | [NIST ACVP-Server](https://github.com/usnistgov/ACVP-Server) | `c719d09` (2026-12-01) | 501 | Key generation, encapsulation, decapsulation (expanded and seed keys, FIPS203 and FIPS203-tr1 revisions), ek and dk input checks |
-| [C2SP CCTV](https://github.com/C2SP/CCTV/tree/main/ML-KEM) | `b88c4b2` (2026-11-01) | 2,601 | 2,595 invalid encapsulation keys (every out-of-range value and position), unlucky SampleNTT seeds, `strcmp` decapsulation traps; plus 117 intermediate values and 6 accumulated hashes |
+| [C2SP CCTV](https://github.com/C2SP/CCTV/tree/main/ML-KEM) | `b88c4b2` (2026-11-01) | 2,604 | 2,595 invalid encapsulation keys (every out-of-range value and position), unlucky SampleNTT keys, `strcmp` decapsulation traps; plus 117 intermediate values and 6 accumulated hashes |
 | [C2SP Wycheproof](https://github.com/C2SP/wycheproof) | `c0cfeee` (2026-11-29) | 1,725 | Decapsulation from seed, encapsulation (including modulus overflow), key generation from seed, malformed dk and ciphertext lengths, corrupted dk hash |
 | [post-quantum-cryptography KAT](https://github.com/post-quantum-cryptography/KAT) | `f238e34` (2025-04-05) | 6,000 | 1,000 DRBG-generated chains per parameter set, each with an implicit-rejection decapsulation |
 
@@ -28,14 +28,18 @@ By operation:
 
 | Operation | Valid | Invalid |
 | --- | ---: | ---: |
-| `full` (keygen → encaps → decaps chain) | 3,003 | 0 |
-| `decaps` | 3,651 | 138 |
+| `full` (keygen → encaps → decaps chain) | 3,000 | 0 |
+| `decaps` | 3,654 | 138 |
 | `ek_check` (encapsulation-key validation) | 30 | 2,625 |
-| `encaps` | 549 | 396 |
+| `encaps` | 552 | 396 |
 | `keygen` | 375 | 0 |
 | `dk_check` (decapsulation-key validation) | 30 | 30 |
 
 No vector appears in more than one source, so the sources could not be cross-checked against each other.
+
+All 10,830 vectors pass against the C library in `../mlkem` (see its report).
+
+**Draft-era CCTV data.** CCTV's intermediate values and unlucky-sampling keys were generated with the FIPS 203 draft key generation, (ρ, σ) = G(d), not the final G(d‖k). Checking ρ against SHA3-512 confirms this for all three parameter sets. The unlucky vectors are therefore loaded as encapsulation and decapsulation tests only: those steps did not change, and the rare sampling path depends only on the ρ inside ek. Their d and z are kept in `extra`. Use the intermediate values for debugging steps after key generation, or with draft key generation.
 
 ## Schema
 

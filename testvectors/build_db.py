@@ -213,8 +213,10 @@ def load_cctv(db, root):
     sid = db.source(
         "C2SP CCTV", "https://github.com/C2SP/CCTV/tree/main/ML-KEM", root, "CC0-1.0",
         "Community Cryptography Test Vectors: intermediate values, invalid "
-        "encapsulation keys (modulus), unlucky SampleNTT seeds, strcmp decapsulation "
-        "vectors, and SHAKE-128 hashes of accumulated pq-crystals runs.")
+        "encapsulation keys (modulus), unlucky SampleNTT keys, strcmp decapsulation "
+        "vectors, and SHAKE-128 hashes of accumulated pq-crystals runs. The intermediate "
+        "values and the unlucky keys were generated with the FIPS 203 draft key "
+        "generation (rho, sigma) = G(d), not the final G(d || k): see README.")
     for ps in PARAMS:
         # strcmp: dk, c -> K (decapsulation must not stop at a zero byte)
         rel = "ML-KEM/strcmp/%s.txt" % ps
@@ -223,14 +225,27 @@ def load_cctv(db, root):
             db.vector(sid, fid, ps, "decaps", "valid", key_format="expanded", group="strcmp",
                       test=i, reason="ciphertext comparison must not use strcmp()",
                       flags=["Strcmp"], dk=b["dk"], c=b["c"], k=b["K"])
-        # unlucky: d, z -> ek, dk; m -> c, K
+        # unlucky: these keys come from the FIPS 203 draft key generation,
+        # (rho, sigma) = G(d) instead of the final G(d || k), so d and z do not
+        # reproduce ek and dk under the final standard. Encapsulation and
+        # decapsulation did not change, and the unlucky sampling depends only
+        # on the rho inside ek, so those two steps are loaded as tests; d and z
+        # are kept in `extra` for reference.
         rel = "ML-KEM/unluckysample/%s.txt" % ps
         fid = db.file(sid, root, rel)
         for i, b in enumerate(kv_blocks(os.path.join(root, rel))):
-            db.vector(sid, fid, ps, "full", "valid", key_format="seed", group="unluckysample",
-                      test=i, reason="SampleNTT needs more than 575 XOF bytes",
-                      flags=["UnluckySampleNTT"], d=b["d"], z=b["z"], ek=b["ek"], dk=b["dk"],
-                      m=b["m"], c=b["c"], k=b["K"])
+            ref = {"draft_keygen_d": b["d"], "draft_keygen_z": b["z"],
+                   "note": "ek/dk from FIPS 203 draft key generation G(d); not reproducible "
+                           "with final G(d||k)"}
+            db.vector(sid, fid, ps, "encaps", "valid", group="unluckysample", test=i,
+                      reason="SampleNTT needs more than 575 XOF bytes",
+                      flags=["UnluckySampleNTT"], ek=b["ek"], m=b["m"], c=b["c"], k=b["K"],
+                      extra=ref)
+            db.vector(sid, fid, ps, "decaps", "valid", key_format="expanded",
+                      group="unluckysample", test=i,
+                      reason="SampleNTT needs more than 575 XOF bytes (re-encryption)",
+                      flags=["UnluckySampleNTT"], ek=b["ek"], dk=b["dk"], c=b["c"], k=b["K"],
+                      extra=ref)
         # modulus: one invalid ek per line
         rel = "ML-KEM/modulus/%s.txt.gz" % ps
         fid = db.file(sid, root, rel)

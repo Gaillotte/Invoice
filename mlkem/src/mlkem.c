@@ -1,0 +1,501 @@
+/*
+ * Low-memory ML-KEM (FIPS 203), streamed as in the design document:
+ *  - the matrix A-hat is never stored: coefficients are sampled two at a time
+ *    and multiplied straight into one accumulator polynomial;
+ *  - secret and public vectors stay 12-bit packed in the caller's buffers;
+ *  - noise added in the normal domain comes straight from the PRF stream;
+ *  - decapsulation compares the re-encrypted ciphertext group by group
+ *    instead of storing it;
+ *  - one Keccak state is reused for every hash.
+ *
+ * Compile with -DMLKEM_K=2|3|4. -DMLKEM_RECOMPUTE_R=1 (default) regenerates
+ * r-hat for every output polynomial (two polynomials of RAM); 0 stores r-hat
+ * packed once (one polynomial plus 384*K bytes).
+ */
+#include <string.h>
+
+#include "mlkem.h"
+#include "arith.h"
+#include "fips202.h"
+
+#if MLKEM_K == 2
+#define NS(x) mlkem512_##x
+#define ETA1 3
+#define DU 10
+#define DV 4
+#elif MLKEM_K == 3
+#define NS(x) mlkem768_##x
+#define ETA1 2
+#define DU 10
+#define DV 4
+#elif MLKEM_K == 4
+#define NS(x) mlkem1024_##x
+#define ETA1 2
+#define DU 11
+#define DV 5
+#else
+#error "MLKEM_K must be 2, 3 or 4"
+#endif
+
+#ifndef MLKEM_RECOMPUTE_R
+#define MLKEM_RECOMPUTE_R 1
+#endif
+
+#define K MLKEM_K
+#define ETA2 2
+#define POLYBYTES 384
+#define EK_BYTES (POLYBYTES * K + 32)
+#define DK_BYTES (2 * POLYBYTES * K + 96)
+#define CT_BYTES (32 * (DU * K + DV))
+#define N MLKEM_N
+#define Q MLKEM_Q
+
+/* dk = s-hat (384K) || ek (384K+32) || H(ek) (32) || z (32) */
+#define DK_EK_OFF (POLYBYTES * K)
+#define DK_H_OFF (DK_EK_OFF + EK_BYTES)
+#define DK_Z_OFF (DK_H_OFF + 32)
+
+/* ------------------------------------------------------------------ sampling */
+
+/* Start SampleNTT(rho || x || y) on the shared Keccak state. */
+static void xof_start(keccak_t *st, const uint8_t rho[32], uint8_t x, uint8_t y)
+{
+  mlkem_keccak_init(st, SHAKE128_RATE);
+  mlkem_keccak_absorb(st, rho, 32);
+  mlkem_keccak_absorb(st, &x, 1);
+  mlkem_keccak_absorb(st, &y, 1);
+  mlkem_keccak_finalize(st, DS_SHAKE);
+}
+
+/* Next accepted coefficient of SampleNTT. Rejection depends only on rho,
+ * which is public, so branching here leaks nothing. *pending holds the
+ * second candidate of a 3-byte group (-1 when empty). */
+static int16_t xof_next(keccak_t *st, int16_t *pending)
+{
+  if (*pending >= 0) {
+    int16_t v = *pending;
+    *pending = -1;
+    return v;
+  }
+  for (;;) {
+    uint16_t b0 = keccak_squeeze_byte(st);
+    uint16_t b1 = keccak_squeeze_byte(st);
+    uint16_t b2 = keccak_squeeze_byte(st);
+    uint16_t d1 = (uint16_t)(b0 | ((b1 & 0x0F) << 8));
+    uint16_t d2 = (uint16_t)((b1 >> 4) | (b2 << 4));
+    if (d1 < Q) {
+      if (d2 < Q) *pending = (int16_t)d2;
+      return (int16_t)d1;
+    }
+    if (d2 < Q) return (int16_t)d2;
+  }
+}
+
+/* SamplePolyCBD_eta(PRF_eta(seed, nonce)), streamed from the Keccak state.
+ * add = 0 writes r, add = 1 adds to r. Branch-free on secret bits. */
+static void cbd_stream(int16_t r[N], keccak_t *st, const uint8_t seed[32],
+                       uint8_t nonce, unsigned eta, int add)
+{
+  mlkem_keccak_init(st, SHAKE256_RATE);
+  mlkem_keccak_absorb(st, seed, 32);
+  mlkem_keccak_absorb(st, &nonce, 1);
+  mlkem_keccak_finalize(st, DS_SHAKE);
+  int16_t keep = (int16_t)(add ? -1 : 0); /* mask: keep old value or not */
+  if (eta == 2) {
+    for (unsigned i = 0; i < N / 2; i++) {
+      uint8_t b = keccak_squeeze_byte(st);
+      int16_t c0 = (int16_t)(((b >> 0) & 1) + ((b >> 1) & 1) - ((b >> 2) & 1) - ((b >> 3) & 1));
+      int16_t c1 = (int16_t)(((b >> 4) & 1) + ((b >> 5) & 1) - ((b >> 6) & 1) - ((b >> 7) & 1));
+      r[2 * i] = (int16_t)((r[2 * i] & keep) + c0);
+      r[2 * i + 1] = (int16_t)((r[2 * i + 1] & keep) + c1);
+    }
+  } else { /* eta == 3 */
+    for (unsigned i = 0; i < N / 4; i++) {
+      uint32_t t = keccak_squeeze_byte(st);
+      t |= (uint32_t)keccak_squeeze_byte(st) << 8;
+      t |= (uint32_t)keccak_squeeze_byte(st) << 16;
+      for (unsigned j = 0; j < 4; j++) {
+        uint32_t x = t >> (6 * j);
+        int16_t c = (int16_t)((x & 1) + ((x >> 1) & 1) + ((x >> 2) & 1)
+                              - ((x >> 3) & 1) - ((x >> 4) & 1) - ((x >> 5) & 1));
+        r[4 * i + j] = (int16_t)((r[4 * i + j] & keep) + c);
+      }
+    }
+  }
+}
+
+/* ------------------------------------------------- streamed multiplication */
+
+/* acc += A-entry(rho, x, y) o b, with b packed (384 bytes). */
+static void acc_matrix_packed(int16_t acc[N], keccak_t *st, const uint8_t rho[32],
+                              uint8_t x, uint8_t y, const uint8_t *b)
+{
+  int16_t pending = -1;
+  xof_start(st, rho, x, y);
+  for (unsigned p = 0; p < N / 2; p++) {
+    int16_t a0 = xof_next(st, &pending);
+    int16_t a1 = xof_next(st, &pending);
+    int16_t b0, b1;
+    unpack12_pair(b + 3 * p, &b0, &b1);
+    basemul_acc(&acc[2 * p], a0, a1, b0, b1, gamma_pair(p));
+  }
+}
+
+#if MLKEM_RECOMPUTE_R
+/* acc += A-entry(rho, x, y) o b, with b a polynomial in RAM. */
+static void acc_matrix_poly(int16_t acc[N], keccak_t *st, const uint8_t rho[32],
+                            uint8_t x, uint8_t y, const int16_t b[N])
+{
+  int16_t pending = -1;
+  xof_start(st, rho, x, y);
+  for (unsigned p = 0; p < N / 2; p++) {
+    int16_t a0 = xof_next(st, &pending);
+    int16_t a1 = xof_next(st, &pending);
+    basemul_acc(&acc[2 * p], a0, a1, b[2 * p], b[2 * p + 1], gamma_pair(p));
+  }
+}
+
+/* acc += a o b, a packed, b in RAM. */
+static void acc_packed_poly(int16_t acc[N], const uint8_t *a, const int16_t b[N])
+{
+  for (unsigned p = 0; p < N / 2; p++) {
+    int16_t a0, a1;
+    unpack12_pair(a + 3 * p, &a0, &a1);
+    basemul_acc(&acc[2 * p], a0, a1, b[2 * p], b[2 * p + 1], gamma_pair(p));
+  }
+}
+#endif
+
+#if !MLKEM_RECOMPUTE_R
+/* acc += a o b, both packed. */
+static void acc_packed_packed(int16_t acc[N], const uint8_t *a, const uint8_t *b)
+{
+  for (unsigned p = 0; p < N / 2; p++) {
+    int16_t a0, a1, b0, b1;
+    unpack12_pair(a + 3 * p, &a0, &a1);
+    unpack12_pair(b + 3 * p, &b0, &b1);
+    basemul_acc(&acc[2 * p], a0, a1, b0, b1, gamma_pair(p));
+  }
+}
+#endif
+
+/* ------------------------------------------------------- output / compare */
+
+/* Where compressed ciphertext bytes go: written to out, or compared with cmp. */
+typedef struct {
+  uint8_t *out;
+  const uint8_t *cmp;
+  size_t off;
+  uint8_t diff;
+} sink_t;
+
+static void sink_put(sink_t *s, const uint8_t *g, size_t n)
+{
+  if (s->out) {
+    memcpy(s->out + s->off, g, n);
+  } else {
+    for (size_t i = 0; i < n; i++) s->diff |= (uint8_t)(g[i] ^ s->cmp[s->off + i]);
+  }
+  s->off += n;
+}
+
+/* Compress a reduced polynomial to d bits per coefficient and emit it in
+ * groups of 8 coefficients (d bytes each, at most 11). */
+static void compress_emit(sink_t *s, const int16_t a[N], unsigned d)
+{
+  uint8_t g[11];
+  for (unsigned i = 0; i < N; i += 8) {
+    uint32_t bits = 0;
+    unsigned nbits = 0, o = 0;
+    for (unsigned j = 0; j < 8; j++) {
+      bits |= (uint32_t)compress_d(canonical(a[i + j]), d) << nbits;
+      nbits += d;
+      while (nbits >= 8) {
+        g[o++] = (uint8_t)bits;
+        bits >>= 8;
+        nbits -= 8;
+      }
+    }
+    sink_put(s, g, d);
+  }
+}
+
+/* Read 256 d-bit values (ByteDecode_d) and decompress them into r. */
+static void decompress_poly(int16_t r[N], const uint8_t *in, unsigned d)
+{
+  uint32_t bits = 0;
+  unsigned nbits = 0;
+  for (unsigned i = 0; i < N; i++) {
+    while (nbits < d) {
+      bits |= (uint32_t)(*in++) << nbits;
+      nbits += 8;
+    }
+    r[i] = (int16_t)decompress_d((uint16_t)(bits & ((1u << d) - 1)), d);
+    bits >>= d;
+    nbits -= d;
+  }
+}
+
+/* ------------------------------------------------------------ K-PKE.Encrypt */
+
+/* Scratch for r-hat: in recompute mode one polynomial, in balanced mode the
+ * packed vector (its first 512 bytes double as a polynomial buffer). */
+typedef union {
+  int16_t poly[N];
+#if !MLKEM_RECOMPUTE_R
+  uint8_t packed[POLYBYTES * K];
+#endif
+} rscratch_t;
+
+static void encrypt_core(sink_t *sink, const uint8_t *ek, const uint8_t m[32],
+                         const uint8_t coins[32], int16_t acc[N], rscratch_t *rs,
+                         keccak_t *st)
+{
+  const uint8_t *rho = ek + POLYBYTES * K;
+
+#if !MLKEM_RECOMPUTE_R
+  /* Sample r-hat once, packed. acc serves as the temporary polynomial. */
+  for (unsigned j = 0; j < K; j++) {
+    cbd_stream(acc, st, coins, (uint8_t)j, ETA1, 0);
+    mlkem_ntt(acc);
+    mlkem_pack12(rs->packed + POLYBYTES * j, acc);
+  }
+#endif
+
+  /* u_i = InvNTT(sum_j A-hat[j][i] o r-hat_j) + e1_i, compressed at once. */
+  for (unsigned i = 0; i < K; i++) {
+    memset(acc, 0, N * sizeof acc[0]);
+    for (unsigned j = 0; j < K; j++) {
+#if MLKEM_RECOMPUTE_R
+      cbd_stream(rs->poly, st, coins, (uint8_t)j, ETA1, 0);
+      mlkem_ntt(rs->poly);
+      acc_matrix_poly(acc, st, rho, (uint8_t)i, (uint8_t)j, rs->poly);
+#else
+      acc_matrix_packed(acc, st, rho, (uint8_t)i, (uint8_t)j, rs->packed + POLYBYTES * j);
+#endif
+    }
+    mlkem_invntt(acc);
+    cbd_stream(acc, st, coins, (uint8_t)(K + i), ETA2, 1);
+    mlkem_poly_reduce(acc);
+    compress_emit(sink, acc, DU);
+  }
+
+  /* v = InvNTT(sum_j t-hat_j o r-hat_j) + e2 + Decompress_1(m). */
+  memset(acc, 0, N * sizeof acc[0]);
+  for (unsigned j = 0; j < K; j++) {
+#if MLKEM_RECOMPUTE_R
+    cbd_stream(rs->poly, st, coins, (uint8_t)j, ETA1, 0);
+    mlkem_ntt(rs->poly);
+    acc_packed_poly(acc, ek + POLYBYTES * j, rs->poly);
+#else
+    acc_packed_packed(acc, ek + POLYBYTES * j, rs->packed + POLYBYTES * j);
+#endif
+  }
+  mlkem_invntt(acc);
+  cbd_stream(acc, st, coins, (uint8_t)(2 * K), ETA2, 1);
+  for (unsigned i = 0; i < N; i++) {
+    int16_t bit = (int16_t)((m[i >> 3] >> (i & 7)) & 1);
+    acc[i] = (int16_t)(acc[i] + ((-bit) & ((Q + 1) / 2)));
+  }
+  mlkem_poly_reduce(acc);
+  compress_emit(sink, acc, DV);
+}
+
+/* -------------------------------------------------------------- input checks */
+
+static int ek_modulus_ok(const uint8_t *ek)
+{
+  /* Public data: early exit is fine. */
+  for (unsigned p = 0; p < N / 2 * K; p++) {
+    int16_t a0, a1;
+    unpack12_pair(ek + 3 * p, &a0, &a1);
+    if (a0 >= Q || a1 >= Q) return 0;
+  }
+  return 1;
+}
+
+static int dk_hash_ok(keccak_t *st, const uint8_t *dk)
+{
+  uint8_t h[32];
+  mlkem_sha3_256(st, h, dk + DK_EK_OFF, EK_BYTES);
+  return memcmp(h, dk + DK_H_OFF, 32) == 0; /* public: ek and H(ek) */
+}
+
+int NS(check_ek)(const uint8_t *ek, size_t ek_len)
+{
+  if (ek_len != EK_BYTES) return MLKEM_ERR_LENGTH;
+  return ek_modulus_ok(ek) ? 0 : MLKEM_ERR_INPUT;
+}
+
+int NS(check_dk)(const uint8_t *dk, size_t dk_len)
+{
+  if (dk_len != DK_BYTES) return MLKEM_ERR_LENGTH;
+  keccak_t st;
+  int ok = dk_hash_ok(&st, dk);
+  mlkem_wipe(&st, sizeof st);
+  return ok ? 0 : MLKEM_ERR_INPUT;
+}
+
+/* ------------------------------------------------------------------- KeyGen */
+
+int NS(keypair_derand)(uint8_t ek[EK_BYTES], uint8_t dk[DK_BYTES],
+                       const uint8_t d[32], const uint8_t z[32])
+{
+  keccak_t st;
+  int16_t acc[N]; /* the only polynomial in RAM */
+  uint8_t rs[64]; /* rho || sigma */
+  uint8_t kbyte = K;
+  uint8_t *ek_in_dk = dk + DK_EK_OFF;
+
+  /* (rho, sigma) = G(d || k) */
+  mlkem_keccak_init(&st, SHA3_512_RATE);
+  mlkem_keccak_absorb(&st, d, 32);
+  mlkem_keccak_absorb(&st, &kbyte, 1);
+  mlkem_keccak_finalize(&st, DS_SHA3);
+  mlkem_keccak_squeeze(&st, rs, 64);
+  MLKEM_DECLASSIFY(rs, 32); /* rho is public */
+  const uint8_t *rho = rs, *sigma = rs + 32;
+
+  /* s-hat_j, packed straight into dk. */
+  for (unsigned j = 0; j < K; j++) {
+    cbd_stream(acc, &st, sigma, (uint8_t)j, ETA1, 0);
+    mlkem_ntt(acc);
+    mlkem_pack12(dk + POLYBYTES * j, acc);
+  }
+
+  /* t-hat_i = sum_j A-hat[i][j] o s-hat_j + e-hat_i, one row at a time. */
+  for (unsigned i = 0; i < K; i++) {
+    cbd_stream(acc, &st, sigma, (uint8_t)(K + i), ETA1, 0);
+    mlkem_ntt(acc);
+    for (unsigned n = 0; n < N; n++) acc[n] = fqmul(acc[n], 1); /* scale by R^-1 */
+    for (unsigned j = 0; j < K; j++)
+      acc_matrix_packed(acc, &st, rho, (uint8_t)j, (uint8_t)i, dk + POLYBYTES * j);
+    for (unsigned n = 0; n < N; n++) acc[n] = fqmul(acc[n], MLKEM_MONT_R2); /* undo */
+    mlkem_poly_reduce(acc);
+    mlkem_pack12(ek_in_dk + POLYBYTES * i, acc);
+  }
+  memcpy(ek_in_dk + POLYBYTES * K, rho, 32);
+
+  /* dk = s-hat || ek || H(ek) || z */
+  mlkem_sha3_256(&st, dk + DK_H_OFF, ek_in_dk, EK_BYTES);
+  memcpy(dk + DK_Z_OFF, z, 32);
+  memcpy(ek, ek_in_dk, EK_BYTES);
+
+  mlkem_wipe(&st, sizeof st);
+  mlkem_wipe(acc, sizeof acc);
+  mlkem_wipe(rs, sizeof rs);
+  return 0;
+}
+
+/* ------------------------------------------------------------------- Encaps */
+
+int NS(encaps_derand)(uint8_t ct[CT_BYTES], uint8_t ss[32], const uint8_t *ek,
+                      size_t ek_len, const uint8_t m[32])
+{
+  int rc = NS(check_ek)(ek, ek_len);
+  if (rc) return rc;
+
+  keccak_t st;
+  int16_t acc[N];
+  rscratch_t rs;
+  uint8_t kr[64]; /* K || r */
+  uint8_t h[32];
+
+  mlkem_sha3_256(&st, h, ek, EK_BYTES);
+  mlkem_keccak_init(&st, SHA3_512_RATE); /* (K, r) = G(m || H(ek)) */
+  mlkem_keccak_absorb(&st, m, 32);
+  mlkem_keccak_absorb(&st, h, 32);
+  mlkem_keccak_finalize(&st, DS_SHA3);
+  mlkem_keccak_squeeze(&st, kr, 64);
+
+  sink_t sink = {ct, NULL, 0, 0};
+  encrypt_core(&sink, ek, m, kr + 32, acc, &rs, &st);
+  memcpy(ss, kr, 32);
+
+  mlkem_wipe(&st, sizeof st);
+  mlkem_wipe(acc, sizeof acc);
+  mlkem_wipe(&rs, sizeof rs);
+  mlkem_wipe(kr, sizeof kr);
+  return 0;
+}
+
+/* ------------------------------------------------------------------- Decaps */
+
+int NS(decaps)(uint8_t ss[32], const uint8_t *ct, size_t ct_len,
+               const uint8_t *dk, size_t dk_len)
+{
+  if (ct_len != CT_BYTES || dk_len != DK_BYTES) return MLKEM_ERR_LENGTH;
+
+  const uint8_t *ek = dk + DK_EK_OFF;
+  const uint8_t *h = dk + DK_H_OFF;
+  const uint8_t *z = dk + DK_Z_OFF;
+  keccak_t st;
+  if (!dk_hash_ok(&st, dk)) return MLKEM_ERR_INPUT;
+  int16_t acc[N];
+  rscratch_t rs; /* also the second polynomial during decryption */
+  uint8_t mp[32];
+  uint8_t kr[64];
+  uint8_t kbar[32];
+
+  /* K-PKE.Decrypt: w = v - InvNTT(s-hat^T o NTT(u)). */
+  memset(acc, 0, sizeof acc);
+  for (unsigned j = 0; j < K; j++) {
+    decompress_poly(rs.poly, ct + 32 * DU * j, DU);
+    mlkem_ntt(rs.poly);
+    for (unsigned p = 0; p < N / 2; p++) {
+      int16_t s0, s1;
+      unpack12_pair(dk + POLYBYTES * j + 3 * p, &s0, &s1);
+      basemul_acc(&acc[2 * p], s0, s1, rs.poly[2 * p], rs.poly[2 * p + 1], gamma_pair(p));
+    }
+  }
+  mlkem_invntt(acc);
+  {
+    const uint8_t *vin = ct + 32 * DU * K;
+    uint32_t bits = 0;
+    unsigned nbits = 0;
+    memset(mp, 0, sizeof mp);
+    for (unsigned i = 0; i < N; i++) {
+      while (nbits < DV) {
+        bits |= (uint32_t)(*vin++) << nbits;
+        nbits += 8;
+      }
+      int16_t v = (int16_t)decompress_d((uint16_t)(bits & ((1u << DV) - 1)), DV);
+      bits >>= DV;
+      nbits -= DV;
+      int16_t w = barrett_reduce((int16_t)(v - acc[i]));
+      mp[i >> 3] |= (uint8_t)(compress_d(canonical(w), 1) << (i & 7));
+    }
+  }
+
+  /* (K', r') = G(m' || h) */
+  mlkem_keccak_init(&st, SHA3_512_RATE);
+  mlkem_keccak_absorb(&st, mp, 32);
+  mlkem_keccak_absorb(&st, h, 32);
+  mlkem_keccak_finalize(&st, DS_SHA3);
+  mlkem_keccak_squeeze(&st, kr, 64);
+
+  /* Re-encrypt and compare on the fly. */
+  sink_t sink = {NULL, ct, 0, 0};
+  encrypt_core(&sink, ek, mp, kr + 32, acc, &rs, &st);
+
+  /* K-bar = J(z || c) */
+  mlkem_keccak_init(&st, SHAKE256_RATE);
+  mlkem_keccak_absorb(&st, z, 32);
+  mlkem_keccak_absorb(&st, ct, CT_BYTES);
+  mlkem_keccak_finalize(&st, DS_SHAKE);
+  mlkem_keccak_squeeze(&st, kbar, 32);
+
+  /* Constant-time select: K' if the ciphertexts match, else K-bar. */
+  uint8_t fail = (uint8_t)((0u - (uint32_t)sink.diff) >> 31);
+  uint8_t mask = ct_barrier_u8((uint8_t)(0u - fail));
+  for (unsigned i = 0; i < 32; i++)
+    ss[i] = (uint8_t)(kr[i] ^ (mask & (kr[i] ^ kbar[i])));
+
+  mlkem_wipe(&st, sizeof st);
+  mlkem_wipe(acc, sizeof acc);
+  mlkem_wipe(&rs, sizeof rs);
+  mlkem_wipe(mp, sizeof mp);
+  mlkem_wipe(kr, sizeof kr);
+  mlkem_wipe(kbar, sizeof kbar);
+  return 0;
+}
