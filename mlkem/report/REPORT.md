@@ -4,11 +4,11 @@
 
 | Item | Value |
 | --- | --- |
-| Generated | 2026-12-12 21:01 UTC |
-| Repository commit | `3bae868` (report generated from the working tree) |
-| Compiler | cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0 |
-| Flags | `-Os -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Werror` |
-| Host | x86_64, Linux |
+| Generated | 2026-12-12 21:50 UTC |
+| Repository commit | `4d8057e` (report generated from the working tree) |
+| Compiler | GNU 13.3.0 |
+| Flags | `-Os -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Werror -fstack-usage` |
+| Host | Linux x86_64 |
 | Test vectors | 10830 vectors from `mlkem_vectors.sqlite` (SHA-256 `943bdde69e88b22b…`) |
 
 The library implements the streamed design of the design document "Low-memory ML-KEM in C for embedded devices". Two builds were tested:
@@ -42,7 +42,7 @@ unit tests: 18 passed, 0 failed
 
 ## Mode: recompute
 
-All vectors passed: **10830 of 10830 vectors passed, 0 failed** (4.1 s).
+All vectors passed: **10830 of 10830 vectors passed, 0 failed** (4.7 s).
 
 ### Results by source, parameter set and operation
 
@@ -111,7 +111,7 @@ Stack, RAM, code size and speed are in the KPI report (KPI.md).
 
 ## Mode: balanced
 
-All vectors passed: **10830 of 10830 vectors passed, 0 failed** (3.7 s).
+All vectors passed: **10830 of 10830 vectors passed, 0 failed** (4.3 s).
 
 ### Results by source, parameter set and operation
 
@@ -191,23 +191,23 @@ The negative control must report the rejection sampling in SampleNTT, which bran
 
 ## KPI: stack, RAM, code size, speed
 
-The full KPI report is [`KPI.md`](KPI.md) (machine-readable: [`kpi.json`](kpi.json)), written by `make kpi`. Its summary:
+The full KPI report is [`KPI.md`](KPI.md) (machine-readable: [`kpi.json`](kpi.json)), written by the `kpi` build target. Its summary:
 
 
 | KPI | keygen | encaps | decaps |
 | --- | ---: | ---: | ---: |
 | Worst-case stack, Cortex-M4 | 984 B | 1,640 B | 1,736 B |
-| Peak stack, host x86-64 (measured) | 839 B | 1,543 B | 1,639 B |
+| Peak stack, host (measured) | 839 B | 1,543 B | 1,639 B |
 | Static RAM (.data + .bss) | 0 B | 0 B | 0 B |
-| Median time, host | 202 µs | 284 µs | 332 µs |
+| Median time, host | 206 µs | 288 µs | 342 µs |
 
-Code size (flash), Cortex-M4 Thumb-2, ML-KEM-768 alone: **6,096 B**.
+Code size (flash), Cortex-M4 Thumb-2, ML-KEM-768 alone: **6,104 B**.
 
-All 6 budgets met. Generated 2026-12-12 21:00 UTC by `make kpi`.
+All 6 budgets met. Generated 2026-12-12 21:50 UTC by the `kpi` build target.
 
 ## Notes and limitations
 
-- **Where the figures come from.** Measured stack and timing come from an x86-64 host. Cortex-M4 stack and code size come from static analysis of a clang Thumb-2 build, which is compiled but not run. There are no Cortex-M cycle counts.
+- **Where the figures come from.** Measured stack and timing come from the host that ran the report. Cortex-M4 stack and code size come from static analysis of a clang Thumb-2 build, which is compiled but not run. There are no Cortex-M cycle counts.
 - **Against the design estimates (ML-KEM-768, Cortex-M4 worst case):** every operation is within the budgets in `kpi_budgets.json`, which are the estimates plus 25%. The extra over the raw estimates is the call frames of the nested sampling, hashing and multiplication helpers, which the estimates did not count.
 - **The API takes input lengths.** `encaps`, `decaps`, `check_ek` and `check_dk` take the length of ek, dk and ct, so that the library performs the FIPS 203 type (length) checks itself. This differs from the fixed-array prototypes in the design document.
 - **Rejections by the test harness.** Wycheproof has 60 invalid vectors whose seed or message has the wrong length. The library takes fixed 32-byte d, z and m, so the harness rejects these and counts them as passed. The run reports them separately.

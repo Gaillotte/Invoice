@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Build the KPI report (stack, RAM, code size, performance) for the ML-KEM library.
 
-Inputs, all produced by `make kpi`:
-  - build/kpi_<mode>.json  from tests/kpi_bench (host stack and timing)
-  - build/<mode>/*.o       host objects (code size)
-  - build/m4/...           Cortex-M4 cross-build objects and -fstack-usage files
-  - kpi_budgets.json       stack (and optional flash) budgets
-
-Outputs report/KPI.md and report/kpi.json. Exits 1 if a budget is exceeded.
+Run by CMake (`kpi` target and the `kpi_budgets` test). Reads the manifest
+CMake writes (build/kpi_inputs.json), then:
+  1. runs kpi_bench in both modes (host stack and timing),
+  2. cross-compiles the library for Cortex-M4 with clang, if available,
+  3. measures code size with llvm-objdump (ELF and COFF, so Linux and Windows),
+  4. computes the Cortex-M4 worst-case stack from the call graph,
+  5. writes KPI.md and kpi.json, and exits 1 if a budget is exceeded.
 Standard library only.
 """
 import argparse, datetime, json, os, platform, re, shutil, subprocess, sys
@@ -33,13 +33,74 @@ def tool(*names):
 
 
 def run(*cmd):
-    return subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", check=True).stdout
 
 
-def obj_size(sizetool, path):
-    """(text, data, bss) from Berkeley-format size output."""
-    line = run(sizetool, path).splitlines()[1].split()
-    return int(line[0]), int(line[1]), int(line[2])
+FLASH_PREFIXES = (".text", ".rodata", ".rdata", ".ARM.exidx", ".ARM.extab", ".eh_frame",
+                  ".pdata", ".xdata")
+SECTION = re.compile(r"^\s*\d+\s+(\S+)\s+([0-9a-fA-F]{8,16})\s")
+
+
+def obj_size(objdump, path):
+    """(flash, data, bss) of an object from its section headers. Flash is code
+    plus read-only data (constant tables, unwind tables); works for ELF and COFF."""
+    flash = data = bss = 0
+    for line in run(objdump, "-h", path).splitlines():
+        m = SECTION.match(line)
+        if not m:
+            continue
+        name, size = m.group(1), int(m.group(2), 16)
+        if name.startswith(FLASH_PREFIXES):
+            flash += size
+        elif name.startswith(".data") or name.startswith(".sdata"):
+            data += size
+        elif name.startswith(".bss") or name.startswith(".sbss"):
+            bss += size
+    return flash, data, bss
+
+
+def func_sizes(objdump, path):
+    out = []
+    for line in run(objdump, "-t", path).splitlines():
+        m = re.search(r"\sF\s+\S+\s+([0-9a-fA-F]+)\s+(\S+)$", line)
+        if m and int(m.group(1), 16):
+            out.append((m.group(2), int(m.group(1), 16)))
+    return sorted(out, key=lambda x: -x[1])
+
+
+# ----------------------------------------------------------- Cortex-M4 build
+ARM_TARGET = ["--target=thumbv7em-none-eabi", "-mcpu=cortex-m4", "-mthumb"]
+ARM_FLAGS = ["-Os", "-std=c99", "-ffreestanding", "-fno-common", "-ffunction-sections",
+             "-Wall", "-Wextra", "-Werror", "-fstack-usage"]
+
+
+def build_m4(clang, src_dir, out_dir):
+    """Compile the library for Cortex-M4 into out_dir. Returns False (and says
+    why) if clang cannot target Arm."""
+    if not clang:
+        print("note: clang not found; Cortex-M4 figures skipped")
+        return False
+    inc = ["-I" + os.path.join(src_dir, d) for d in ("include", "src", os.path.join("tests", "stubs"))]
+    base = [clang] + ARM_TARGET + ARM_FLAGS + inc
+    jobs = [("fips202.o", "fips202.c", []), ("arith.o", "arith.c", [])]
+    for mode, r in (("recompute", 1), ("balanced", 0)):
+        for ps in PS:
+            jobs.append((os.path.join(mode, "mlkem%s.o" % PSNUM[ps]), "mlkem.c",
+                         ["-DMLKEM_K=%d" % K[ps], "-DMLKEM_RECOMPUTE_R=%d" % r]))
+    for out, src, defs in jobs:
+        dst = os.path.join(out_dir, out)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        cmd = base + defs + ["-c", os.path.join(src_dir, "src", src), "-o", dst]
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if r.returncode:
+            if out == "fips202.o":  # first job: probably no Arm target
+                print("note: %s cannot build for Cortex-M4; M4 figures skipped\n%s"
+                      % (clang, r.stderr.strip()[:400]))
+                return False
+            sys.stderr.write(r.stderr)
+            raise SystemExit("Cortex-M4 build failed: " + " ".join(cmd))
+    return True
 
 
 # ------------------------------------------------------------ call graph
@@ -102,7 +163,7 @@ def worst_case(fn, frames, calls, funcs, memo, stack=()):
     return memo[fn]
 
 
-def m4_analysis(m4dir, objdump, nm, sizetool):
+def m4_analysis(m4dir, objdump):
     out = {}
     for mode in MODES:
         for ps in PS:
@@ -115,14 +176,9 @@ def m4_analysis(m4dir, objdump, nm, sizetool):
             for op in OPS:
                 fn = "mlkem%s_%s" % (PSNUM[ps], ENTRY[op])
                 stack[op], chains[op] = worst_case(fn, frames, calls, funcs, memo)
-            text = {os.path.basename(o): obj_size(sizetool, o) for o in objs}
-            funcsizes = []
-            for line in run(nm, "-S", "--size-sort", objs[2]).splitlines():
-                parts = line.split()
-                if len(parts) == 4 and parts[2].lower() == "t":
-                    funcsizes.append((parts[3], int(parts[1], 16)))
+            text = {os.path.basename(o): obj_size(objdump, o) for o in objs}
             out[(mode, ps)] = {"stack": stack, "chains": chains, "objects": text,
-                               "functions": sorted(funcsizes, key=lambda x: -x[1]),
+                               "functions": func_sizes(objdump, objs[2]),
                                "frames": frames}
     return out
 
@@ -144,35 +200,51 @@ def cpu_name():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--bench", nargs="+", required=True)
-    ap.add_argument("--build", required=True)
-    ap.add_argument("--m4", required=True)
+    ap.add_argument("--manifest", required=True, help="kpi_inputs.json written by CMake")
     ap.add_argument("--budgets", required=True)
+    ap.add_argument("--iterations", type=int, default=2000)
+    ap.add_argument("--reuse-bench", action="store_true",
+                    help="reuse the last benchmark JSON instead of running kpi_bench")
     ap.add_argument("--out-md", required=True)
     ap.add_argument("--out-json", required=True)
     a = ap.parse_args()
+    man = json.load(open(a.manifest))
+    bdir = man["build_dir"]
 
-    bench = {}
-    meta = {}
-    for p in a.bench:
-        doc = json.load(open(p))
+    bench, meta = {}, {}
+    for mode in MODES:
+        path = os.path.join(bdir, "kpi_%s.json" % mode)
+        if not (a.reuse_bench and os.path.exists(path)):
+            subprocess.run([man["bench"][mode], "--iterations", str(a.iterations), "--out", path],
+                           check=True)
+        doc = json.load(open(path))
         meta[doc["mode"]] = doc
         for r in doc["results"]:
             bench[(doc["mode"], r["ps"], r["op"])] = r
     budgets = json.load(open(a.budgets))
 
-    sizetool = tool("size", "llvm-size", "llvm-size-18")
-    m4tools = (tool("llvm-objdump", "llvm-objdump-18"), tool("llvm-nm", "llvm-nm-18"),
-               tool("llvm-size", "llvm-size-18"))
-    have_m4 = all(m4tools) and os.path.exists(os.path.join(a.m4, "fips202.o"))
-    m4 = m4_analysis(a.m4, *m4tools) if have_m4 else {}
+    objdump = man.get("objdump") or tool("llvm-objdump", "llvm-objdump-20", "llvm-objdump-19",
+                                         "llvm-objdump-18", "llvm-objdump-17")
+    if not objdump:
+        raise SystemExit("llvm-objdump not found: install LLVM (it is needed for code size)")
+    m4dir = os.path.join(bdir, "m4")
+    have_m4 = build_m4(man.get("arm_clang") or tool("clang"), man["source_dir"], m4dir)
+    m4 = m4_analysis(m4dir, objdump) if have_m4 else {}
 
     host = {}
+    common = [o for o in re.split(r"[;,]", man["host_objects"]["common"]) if o]
     for mode, sub in (("recompute", "rec"), ("balanced", "bal")):
         for ps in PS:
-            objs = [os.path.join(a.build, "arith.o"), os.path.join(a.build, "fips202.o"),
-                    os.path.join(a.build, sub, "mlkem%s.o" % PSNUM[ps])]
-            host[(mode, ps)] = {os.path.basename(o): obj_size(sizetool, o) for o in objs}
+            objs = common + [man["host_objects"]["%s_%s" % (sub, PSNUM[ps])]]
+            host[(mode, ps)] = {}
+            for o in objs:
+                name = os.path.basename(o)
+                for ext in (".c.o", ".c.obj"):
+                    if name.endswith(ext):
+                        name = name[:-len(ext)] + ".o"
+                if name == "mlkem.o":
+                    name = "mlkem%s.o" % PSNUM[ps]
+                host[(mode, ps)][name] = obj_size(objdump, o)
 
     # ---- budget checks
     checks = []
@@ -206,7 +278,7 @@ def main():
                   ("**%d of %d budgets exceeded.**" % (len(failed), len(checks)))
     else:
         verdict = "No budgets set."
-    w("%s Generated %s by `make kpi`.\n" % (verdict, now))
+    w("%s Generated %s by the `kpi` build target.\n" % (verdict, now))
 
     # ---- scorecard
     w("## Scorecard: ML-KEM-768, default (recompute) mode\n")
@@ -215,7 +287,7 @@ def main():
     if have_m4:
         s = m4[("recompute", "ML-KEM-768")]["stack"]
         w("| Worst-case stack, Cortex-M4 | %s | %s | %s |" % tuple(fmt_b(s[o]) for o in OPS[:3]))
-    w("| Peak stack, host x86-64 (measured) | %s | %s | %s |" %
+    w("| Peak stack, host (measured) | %s | %s | %s |" %
       tuple(fmt_b(bench[("recompute", "ML-KEM-768", o)]["stack_bytes"]) for o in OPS[:3]))
     w("| Static RAM (.data + .bss) | 0 B | 0 B | 0 B |")
     w("| Median time, host | %s | %s | %s |" %
@@ -254,9 +326,10 @@ def main():
         w("")
         ch = m4[("recompute", "ML-KEM-768")]["chains"]["decaps"]
         w("Deepest path, ML-KEM-768 decaps (recompute): " + " → ".join(ch) + ".\n")
-    w("Measured peak stack on the host (x86-64, %s): stack painted, call made, deepest byte "
+    w("Measured peak stack on the host (%s, %s, `%s`): stack painted, call made, deepest byte "
       "found, empty call (%d B) subtracted. \"negligible\" means no deeper than the empty call.\n"
-      % (rec.get("cflags", "?"), rec.get("stack_baseline_bytes", 0)))
+      % (man.get("system", "?"), rec.get("compiler", "?"), rec.get("cflags", "?"),
+         rec.get("stack_baseline_bytes", 0)))
     w("| Mode | Parameter set | keygen | encaps | decaps | check_ek | check_dk |")
     w("| --- | --- | ---: | ---: | ---: | ---: | ---: |")
     for mode in MODES:
@@ -314,8 +387,9 @@ def main():
         for name, sz in m4[("recompute", "ML-KEM-768")]["functions"][:10]:
             w("| `%s` | %s |" % (name, fmt_b(sz)))
         w("")
-    w("Host x86-64, gcc `%s`:\n" % rec.get("cflags", "?"))
-    w("| Mode | Parameter set | Total `.text` | `.data` + `.bss` |")
+    w("Host (%s), %s `%s`:\n" % (man.get("system", "?"), rec.get("compiler", "?"),
+                                   rec.get("cflags", "?")))
+    w("| Mode | Parameter set | Code + constants | `.data` + `.bss` |")
     w("| --- | --- | ---: | ---: |")
     for mode in MODES:
         for ps in PS:
@@ -328,7 +402,7 @@ def main():
     w("## Performance\n")
     w("Host: %s, one thread, %d timed calls per operation after 20 warm-up calls. "
       "Medians are the headline figure; TSC is the x86 time-stamp counter (constant rate, not "
-      "core cycles). No Cortex-M figures: there is no board or emulator in this environment. "
+      "core cycles). No Cortex-M timings: the build has no board or emulator to run them on. "
       "On a target, read the DWT cycle counter around each call.\n"
       % (cpu_name(), rec.get("iterations", 0)))
     w("| Mode | Parameter set | Operation | Median | Min | Mean | p95 | Ops/s | TSC median |")
@@ -352,9 +426,12 @@ def main():
 
     # ---- method
     w("## Method\n")
-    w("- **Builds:** host objects use gcc with `%s`; the Cortex-M4 objects use clang "
+    w("- **Builds:** host objects use %s with `%s` (CMake, %s); the Cortex-M4 objects use clang "
       "`--target=thumbv7em-none-eabi -mcpu=cortex-m4 -Os` with a stub `string.h`. They are "
-      "compiled, not linked or run." % rec.get("cflags", "?"))
+      "compiled, not linked or run." % (rec.get("compiler", "?"), rec.get("cflags", "?"),
+                                         man.get("system", "?")))
+    w("- **Code size** is code plus read-only data (constant tables and unwind tables), read "
+      "from the section headers with `llvm-objdump -h`.")
     w("- **Host stack figures** come from running the code. **Cortex-M4 figures** come from "
       "static analysis of the object code and are upper bounds.")
     w("- **Timing** varies with machine load. Compare runs on the same machine, and use the "
@@ -363,11 +440,12 @@ def main():
       "commits.")
     w("")
     os.makedirs(os.path.dirname(a.out_md) or ".", exist_ok=True)
-    open(a.out_md, "w").write("\n".join(md))
+    open(a.out_md, "w", encoding="utf-8", newline="\n").write("\n".join(md))
 
     js = {
         "generated": now, "host_cpu": cpu_name(), "budgets_ok": not failed, "checks": checks,
         "host": {"cflags": rec.get("cflags"), "compiler": rec.get("compiler"),
+                 "system": man.get("system"),
                  "iterations": rec.get("iterations")},
         "results": [],
     }
@@ -387,7 +465,7 @@ def main():
                     r["ram_total_bytes"] = ram[(mode, ps, op)][2]
                 entry["ops"][op] = r
             js["results"].append(entry)
-    open(a.out_json, "w").write(json.dumps(js, indent=2) + "\n")
+    open(a.out_json, "w", encoding="utf-8", newline="\n").write(json.dumps(js, indent=2, ensure_ascii=False) + "\n")
     print("wrote %s and %s (%s)" % (a.out_md, a.out_json,
                                     "budgets met" if not failed else "%d budgets exceeded" % len(failed)))
     return 1 if failed else 0

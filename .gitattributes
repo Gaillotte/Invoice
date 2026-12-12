@@ -1,0 +1,10 @@
+# Keep line endings stable between Windows and Linux checkouts.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+
+# Binary data: never convert.
+*.xz binary
+*.sqlite binary
+*.pdf binary
+*.png binary

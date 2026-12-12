@@ -48,17 +48,51 @@ int mlkem768_check_dk(const uint8_t *dk, size_t dk_len);   /* hash check */
 
 ## Build
 
+The build is CMake with presets, and every script is Python, so the same commands work on Windows 10/11, on Linux and in the cloud. GitHub Actions runs it on both systems on every push (`.github/workflows/ci.yml`).
+
+### Windows 10/11
+
+1. Install the tools once, from PowerShell in this folder:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File tools\setup-windows.ps1
+   ```
+   This installs Git, the Visual Studio 2022 Build Tools (Windows SDK and linker), LLVM clang, CMake, Ninja and Python with `winget`. Add `-Embedded` to also install the Arm GNU Toolchain and QEMU.
+2. Open a new PowerShell window, then:
+   ```powershell
+   cmake --preset windows-clang
+   cmake --build --preset windows-clang
+   ctest --preset windows-clang
+   cmake --build --preset windows-clang --target report
+   ```
+
+The `windows-msvc` preset builds with Microsoft's `cl` instead. Run it from a "Developer PowerShell for VS 2022". It gives the same test results, but no stack-usage files.
+
+### Linux and the cloud
+
 ```sh
-make            # libraries, unit tests, vector runner, constant-time check
-make test       # unit tests + every database vector, both modes
-make ctcheck    # constant-time check under Valgrind
-make kpi        # stack / RAM / code size / speed, writes report/KPI.md
-make report     # all of the above, writes report/REPORT.md
+make                       # configure and build (preset linux-gcc)
+make test                  # = ctest: unit tests, all vectors, KPI budgets, constant-time check
+make report                # writes report/REPORT.md and report/KPI.md
+make PRESET=linux-clang test
 ```
 
-`make test` ends with `make kpi`, which fails if a budget in `kpi_budgets.json` is exceeded. Set `KPI_ITERS` to change the number of timed calls (default 2000). The Cortex-M4 figures need clang with the Arm target and the LLVM binutils; without them, `make kpi` skips them and reports host figures only.
+`make` is only a shortcut: `cmake --preset linux-gcc`, `cmake --build --preset linux-gcc` and `ctest --preset linux-gcc` do the same.
 
-Running the vectors needs the SQLite development library and the database (`make` unpacks `../testvectors/mlkem_vectors.sqlite.xz`). The constant-time check needs Valgrind.
+### What the tests cover
+
+| Test (`ctest`) | What it does | Windows | Linux |
+| --- | --- | :---: | :---: |
+| `unit_tests` | Hash known answers, exhaustive compression, NTT | yes | yes |
+| `vectors_recompute`, `vectors_balanced` | All 10,830 database vectors, in each memory mode | yes | yes |
+| `kpi_budgets` | Measures stack and timing, builds for Cortex-M4, checks `kpi_budgets.json` | yes | yes |
+| `ct_check`, `ct_sanity` | Valgrind constant-time check and its negative control | — (no Valgrind; runs in CI, or in WSL2) | yes |
+
+- **Targets.** `kpi` writes `report/KPI.md` and `report/kpi.json`. `report` runs everything and writes `report/REPORT.md`. The `kpi_budgets` test writes its copy into the build folder, so running the tests never changes tracked files.
+- **Fewer timed calls.** Configure with `-DMLKEM_KPI_ITERS=200` to reduce the number of timed calls per operation (default 2000).
+- **Nothing extra to install.**
+  - The vector database is unpacked with Python's `lzma` module, so no `xz` tool is needed.
+  - SQLite is built from `third_party/sqlite`, so no system library is needed.
+  - The Cortex-M4 figures need clang and `llvm-objdump`, both included in LLVM. Without clang they are skipped.
 
 For an embedded target, compile `src/fips202.c`, `src/arith.c` and `src/mlkem.c` with these flags:
 - `-DMLKEM_K=2|3|4` for ML-KEM-512, -768 or -1024.
@@ -74,12 +108,18 @@ For an embedded target, compile `src/fips202.c`, `src/arith.c` and `src/mlkem.c`
 | `tests/run_vectors.c` | Runs every database vector and writes the report section |
 | `tests/kpi_bench.c`, `tests/bench_common.h` | Measures peak stack and timing of every operation |
 | `tools/kpi_report.py` | Cortex-M4 call-graph stack and code size; writes `report/KPI.md` and `report/kpi.json` |
-| `kpi_budgets.json` | Stack (and optional flash) budgets checked by `make kpi` |
+| `kpi_budgets.json` | Stack (and optional flash) budgets checked by the `kpi_budgets` test |
 | `tests/ct_check.c` | Valgrind constant-time check |
-| `make_report.sh` | Assembles `report/REPORT.md` |
+| `tests/platform.c`, `tests/platform.h` | Clock, tick counter and stack meter for Windows and POSIX (test programs only) |
+| `tools/make_report.py` | Assembles `report/REPORT.md` |
+| `tools/unpack_db.py` | Unpacks the `.xz` database |
+| `tools/setup-windows.ps1` | Installs the Windows tools with winget |
+| `CMakeLists.txt`, `CMakePresets.json` | The build, for every platform |
+| `third_party/sqlite` | SQLite 3.52.0 amalgamation, used by the vector runner only |
 
 ## Limits
 
 - Timing is from an x86-64 host. Cortex-M4 figures come from static analysis, because no board or emulator was available; on a target, time each call with the DWT cycle counter.
+- The constant-time check runs on the shipped `-Os` code with both gcc and clang. Clang showed why both are needed: without a value barrier it compiled the message encoding into a branch on secret bits (the "Clangover" pattern), which gcc did not. Check the disassembly for your own compiler and target.
 - `Compress` uses 64-bit multiplications, which are variable-time on some cores (for example Cortex-M3). Check the target's disassembly before deploying.
 - Seed-only key storage, masking and fault countermeasures from the design document are not implemented.

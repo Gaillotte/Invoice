@@ -7,8 +7,8 @@
  *
  * Exit status: 0 if every vector passed, 1 otherwise.
  */
-#define _POSIX_C_SOURCE 200809L
 #include <sqlite3.h>
+#include <stdarg.h>
 
 #include "bench_common.h"
 
@@ -202,6 +202,33 @@ static stat_t *stat_for(const row_t *r)
 
 /* ------------------------------------------------------------------- main */
 
+/* Growing text buffer (portable replacement for open_memstream). */
+typedef struct {
+  char *p;
+  size_t len, cap;
+} strbuf_t;
+
+static void sb_printf(strbuf_t *b, const char *fmt, ...)
+{
+  va_list ap;
+  va_start(ap, fmt);
+  int n = vsnprintf(NULL, 0, fmt, ap);
+  va_end(ap);
+  if (n < 0) return;
+  if (b->len + (size_t)n + 1 > b->cap) {
+    size_t cap = b->cap ? b->cap : 4096;
+    while (b->len + (size_t)n + 1 > cap) cap *= 2;
+    char *q = realloc(b->p, cap);
+    if (!q) return;
+    b->p = q;
+    b->cap = cap;
+  }
+  va_start(ap, fmt);
+  vsnprintf(b->p + b->len, b->cap - b->len, fmt, ap);
+  va_end(ap);
+  b->len += (size_t)n;
+}
+
 int main(int argc, char **argv)
 {
   const char *dbpath = NULL, *outpath = NULL;
@@ -234,9 +261,7 @@ int main(int argc, char **argv)
   }
 
   long total = 0, passed = 0, failed = 0, harness = 0, shown = 0;
-  char *failbuf = NULL;
-  size_t failcap = 0;
-  FILE *fails = open_memstream(&failbuf, &failcap);
+  strbuf_t fails = {NULL, 0, 0};
   double t0 = now_s();
 
   while (sqlite3_step(st) == SQLITE_ROW) {
@@ -269,12 +294,11 @@ int main(int argc, char **argv)
       s->failed++;
       failed++;
       if (shown++ < max_fail)
-        fprintf(fails, "| %ld | %s | %s | %s | %s | %s/%s | %s | %s |\n", r.id, r.source, r.ps,
+        sb_printf(&fails, "| %ld | %s | %s | %s | %s | %s/%s | %s | %s |\n", r.id, r.source, r.ps,
                 r.op, r.expected, r.group, r.test, r.reason, o.msg);
     }
   }
   double elapsed = now_s() - t0;
-  fclose(fails);
   sqlite3_finalize(st);
 
   /* ------------------------------------------------------------ report */
@@ -302,10 +326,10 @@ int main(int argc, char **argv)
     fprintf(out, "Showing %ld of %ld.\n\n", shown < max_fail ? shown : (long)max_fail, failed);
     fprintf(out, "| Vector id | Source | Parameter set | Operation | Expected | Source id | Reason | Problem |\n");
     fprintf(out, "| ---: | --- | --- | --- | --- | --- | --- | --- |\n");
-    fputs(failbuf, out);
+    if (fails.p) fputs(fails.p, out);
     fprintf(out, "\n");
   }
-  free(failbuf);
+  free(fails.p);
 
   fprintf(out, "Stack, RAM, code size and speed are in the KPI report (KPI.md).\n\n");
 

@@ -1,17 +1,17 @@
 # Low-memory ML-KEM: KPI report
 
-All 6 budgets met. Generated 2026-12-12 21:00 UTC by `make kpi`.
+All 6 budgets met. Generated 2026-12-12 21:50 UTC by the `kpi` build target.
 
 ## Scorecard: ML-KEM-768, default (recompute) mode
 
 | KPI | keygen | encaps | decaps |
 | --- | ---: | ---: | ---: |
 | Worst-case stack, Cortex-M4 | 984 B | 1,640 B | 1,736 B |
-| Peak stack, host x86-64 (measured) | 839 B | 1,543 B | 1,639 B |
+| Peak stack, host (measured) | 839 B | 1,543 B | 1,639 B |
 | Static RAM (.data + .bss) | 0 B | 0 B | 0 B |
-| Median time, host | 202 µs | 284 µs | 332 µs |
+| Median time, host | 206 µs | 288 µs | 342 µs |
 
-Code size (flash), Cortex-M4 Thumb-2, ML-KEM-768 alone: **6,096 B**.
+Code size (flash), Cortex-M4 Thumb-2, ML-KEM-768 alone: **6,104 B**.
 
 ## Budgets
 
@@ -41,7 +41,7 @@ Worst-case stack on a Cortex-M4: each function's frame from `-fstack-usage`, sum
 
 Deepest path, ML-KEM-768 decaps (recompute): mlkem768_decaps (1464 B) → encrypt_core (104 B) → cbd_stream (40 B) → mlkem_keccak_absorb (40 B) → mlkem_keccak_f1600 (88 B).
 
-Measured peak stack on the host (x86-64, -Os): stack painted, call made, deepest byte found, empty call (256 B) subtracted. "negligible" means no deeper than the empty call.
+Measured peak stack on the host (Linux x86_64, gcc 13.3.0, `-Os -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Werror -fstack-usage`): stack painted, call made, deepest byte found, empty call (256 B) subtracted. "negligible" means no deeper than the empty call.
 
 | Mode | Parameter set | keygen | encaps | decaps | check_ek | check_dk |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -85,21 +85,21 @@ Cortex-M4, Thumb-2, clang `-Os` (`.text` including constant tables; `.data` and 
 
 | Mode | Parameter set | Keccak (fips202.o) | Arithmetic (arith.o) | ML-KEM | Total flash |
 | --- | --- | ---: | ---: | ---: | ---: |
-| recompute | ML-KEM-512 | 1,278 B | 844 B | 4,398 B | 6,520 B |
-| recompute | ML-KEM-768 | 1,278 B | 844 B | 3,974 B | 6,096 B |
-| recompute | ML-KEM-1024 | 1,278 B | 844 B | 4,006 B | 6,128 B |
-| balanced | ML-KEM-512 | 1,278 B | 844 B | 4,172 B | 6,294 B |
-| balanced | ML-KEM-768 | 1,278 B | 844 B | 3,722 B | 5,844 B |
-| balanced | ML-KEM-1024 | 1,278 B | 844 B | 3,742 B | 5,864 B |
+| recompute | ML-KEM-512 | 1,278 B | 844 B | 4,406 B | 6,528 B |
+| recompute | ML-KEM-768 | 1,278 B | 844 B | 3,982 B | 6,104 B |
+| recompute | ML-KEM-1024 | 1,278 B | 844 B | 4,014 B | 6,136 B |
+| balanced | ML-KEM-512 | 1,278 B | 844 B | 4,180 B | 6,302 B |
+| balanced | ML-KEM-768 | 1,278 B | 844 B | 3,730 B | 5,852 B |
+| balanced | ML-KEM-1024 | 1,278 B | 844 B | 3,750 B | 5,872 B |
 
-All three parameter sets in one image (recompute): 14,500 B.
+All three parameter sets in one image (recompute): 14,524 B.
 
 Largest functions, ML-KEM-768 object (recompute), Cortex-M4:
 
 | Function | Size |
 | --- | ---: |
 | `mlkem768_decaps` | 914 B |
-| `encrypt_core` | 872 B |
+| `encrypt_core` | 880 B |
 | `mlkem768_keypair_derand` | 710 B |
 | `compress_emit` | 426 B |
 | `xof_next` | 274 B |
@@ -109,65 +109,66 @@ Largest functions, ML-KEM-768 object (recompute), Cortex-M4:
 | `mlkem768_check_dk` | 84 B |
 | `xof_start` | 70 B |
 
-Host x86-64, gcc `-Os`:
+Host (Linux x86_64), gcc 13.3.0 `-Os -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Werror -fstack-usage`:
 
-| Mode | Parameter set | Total `.text` | `.data` + `.bss` |
+| Mode | Parameter set | Code + constants | `.data` + `.bss` |
 | --- | --- | ---: | ---: |
-| recompute | ML-KEM-512 | 7,835 B | 0 B |
-| recompute | ML-KEM-768 | 7,509 B | 0 B |
-| recompute | ML-KEM-1024 | 7,508 B | 0 B |
-| balanced | ML-KEM-512 | 7,870 B | 0 B |
-| balanced | ML-KEM-768 | 7,582 B | 0 B |
-| balanced | ML-KEM-1024 | 7,583 B | 0 B |
+| recompute | ML-KEM-512 | 7,742 B | 0 B |
+| recompute | ML-KEM-768 | 7,416 B | 0 B |
+| recompute | ML-KEM-1024 | 7,415 B | 0 B |
+| balanced | ML-KEM-512 | 7,777 B | 0 B |
+| balanced | ML-KEM-768 | 7,489 B | 0 B |
+| balanced | ML-KEM-1024 | 7,490 B | 0 B |
 
 ## Performance
 
-Host: Intel(R) Xeon(R) Processor @ 2.10GHz, one thread, 2000 timed calls per operation after 20 warm-up calls. Medians are the headline figure; TSC is the x86 time-stamp counter (constant rate, not core cycles). No Cortex-M figures: there is no board or emulator in this environment. On a target, read the DWT cycle counter around each call.
+Host: Intel(R) Xeon(R) Processor @ 2.10GHz, one thread, 200 timed calls per operation after 20 warm-up calls. Medians are the headline figure; TSC is the x86 time-stamp counter (constant rate, not core cycles). No Cortex-M timings: the build has no board or emulator to run them on. On a target, read the DWT cycle counter around each call.
 
 | Mode | Parameter set | Operation | Median | Min | Mean | p95 | Ops/s | TSC median |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| recompute | ML-KEM-512 | keygen | 121.2 µs | 93.2 µs | 126.7 µs | 156.6 µs | 8,250 | 254,426 |
-| recompute | ML-KEM-512 | encaps | 176.4 µs | 168.5 µs | 188.5 µs | 241.3 µs | 5,667 | 370,340 |
-| recompute | ML-KEM-512 | decaps | 212.1 µs | 205.2 µs | 219.7 µs | 257.8 µs | 4,714 | 445,290 |
-| recompute | ML-KEM-512 | check_ek | 0.6 µs | 0.6 µs | 0.6 µs | 0.6 µs | 1,724,137 | 1,134 |
-| recompute | ML-KEM-512 | check_dk | 20.9 µs | 20.5 µs | 21.5 µs | 24.7 µs | 47,796 | 43,846 |
-| recompute | ML-KEM-768 | keygen | 202.4 µs | 195.6 µs | 205.6 µs | 220.5 µs | 4,939 | 424,958 |
-| recompute | ML-KEM-768 | encaps | 283.6 µs | 215.6 µs | 296.5 µs | 415.3 µs | 3,526 | 595,258 |
-| recompute | ML-KEM-768 | decaps | 332.2 µs | 255.7 µs | 341.8 µs | 476.3 µs | 3,010 | 697,416 |
-| recompute | ML-KEM-768 | check_ek | 0.8 µs | 0.8 µs | 0.9 µs | 0.8 µs | 1,196,172 | 1,674 |
-| recompute | ML-KEM-768 | check_dk | 31.2 µs | 30.7 µs | 32.4 µs | 45.1 µs | 32,047 | 65,442 |
-| recompute | ML-KEM-1024 | keygen | 320.1 µs | 246.7 µs | 326.5 µs | 455.5 µs | 3,124 | 672,074 |
-| recompute | ML-KEM-1024 | encaps | 433.5 µs | 338.4 µs | 410.8 µs | 486.7 µs | 2,307 | 910,154 |
-| recompute | ML-KEM-1024 | decaps | 506.9 µs | 390.3 µs | 485.6 µs | 613.8 µs | 1,972 | 1,064,228 |
-| recompute | ML-KEM-1024 | check_ek | 1.1 µs | 1.1 µs | 1.2 µs | 1.2 µs | 910,746 | 2,222 |
-| recompute | ML-KEM-1024 | check_dk | 42.1 µs | 40.8 µs | 45.8 µs | 59.5 µs | 23,763 | 88,274 |
-| balanced | ML-KEM-512 | keygen | 132.2 µs | 122.4 µs | 144.3 µs | 193.5 µs | 7,562 | 277,520 |
-| balanced | ML-KEM-512 | encaps | 138.9 µs | 108.4 µs | 135.3 µs | 157.9 µs | 7,198 | 291,646 |
-| balanced | ML-KEM-512 | decaps | 147.0 µs | 137.5 µs | 159.4 µs | 194.4 µs | 6,802 | 308,604 |
-| balanced | ML-KEM-512 | check_ek | 0.5 µs | 0.4 µs | 0.5 µs | 0.5 µs | 2,192,982 | 894 |
-| balanced | ML-KEM-512 | check_dk | 16.7 µs | 16.4 µs | 17.9 µs | 22.6 µs | 59,737 | 35,082 |
-| balanced | ML-KEM-768 | keygen | 166.7 µs | 160.1 µs | 178.4 µs | 230.3 µs | 6,000 | 349,866 |
-| balanced | ML-KEM-768 | encaps | 186.7 µs | 184.0 µs | 193.6 µs | 218.7 µs | 5,357 | 391,918 |
-| balanced | ML-KEM-768 | decaps | 240.7 µs | 224.5 µs | 257.8 µs | 311.4 µs | 4,155 | 505,280 |
-| balanced | ML-KEM-768 | check_ek | 0.7 µs | 0.6 µs | 0.7 µs | 0.7 µs | 1,522,070 | 1,316 |
-| balanced | ML-KEM-768 | check_dk | 31.6 µs | 24.7 µs | 30.5 µs | 36.4 µs | 31,684 | 66,192 |
-| balanced | ML-KEM-1024 | keygen | 345.9 µs | 258.1 µs | 349.0 µs | 396.7 µs | 2,891 | 726,118 |
-| balanced | ML-KEM-1024 | encaps | 382.8 µs | 359.6 µs | 403.4 µs | 498.3 µs | 2,612 | 803,764 |
-| balanced | ML-KEM-1024 | decaps | 447.7 µs | 427.5 µs | 462.1 µs | 541.7 µs | 2,233 | 939,954 |
-| balanced | ML-KEM-1024 | check_ek | 1.1 µs | 1.1 µs | 1.2 µs | 1.1 µs | 912,408 | 2,218 |
-| balanced | ML-KEM-1024 | check_dk | 42.2 µs | 40.4 µs | 47.2 µs | 62.3 µs | 23,682 | 88,582 |
+| recompute | ML-KEM-512 | keygen | 124.0 µs | 122.2 µs | 130.5 µs | 157.7 µs | 8,065 | 260,270 |
+| recompute | ML-KEM-512 | encaps | 174.0 µs | 172.8 µs | 181.3 µs | 199.9 µs | 5,745 | 365,384 |
+| recompute | ML-KEM-512 | decaps | 214.7 µs | 209.4 µs | 220.2 µs | 246.2 µs | 4,658 | 450,660 |
+| recompute | ML-KEM-512 | check_ek | 0.6 µs | 0.6 µs | 0.6 µs | 0.6 µs | 1,721,170 | 1,136 |
+| recompute | ML-KEM-512 | check_dk | 21.3 µs | 20.9 µs | 22.3 µs | 27.2 µs | 46,994 | 44,604 |
+| recompute | ML-KEM-768 | keygen | 206.1 µs | 201.0 µs | 209.5 µs | 228.6 µs | 4,852 | 432,608 |
+| recompute | ML-KEM-768 | encaps | 288.3 µs | 280.6 µs | 311.4 µs | 370.2 µs | 3,469 | 605,202 |
+| recompute | ML-KEM-768 | decaps | 341.7 µs | 331.5 µs | 352.5 µs | 401.7 µs | 2,926 | 717,412 |
+| recompute | ML-KEM-768 | check_ek | 0.8 µs | 0.8 µs | 0.8 µs | 0.8 µs | 1,194,743 | 1,676 |
+| recompute | ML-KEM-768 | check_dk | 31.6 µs | 31.3 µs | 32.6 µs | 37.8 µs | 31,605 | 66,364 |
+| recompute | ML-KEM-1024 | keygen | 274.7 µs | 253.0 µs | 294.0 µs | 363.1 µs | 3,640 | 576,498 |
+| recompute | ML-KEM-1024 | encaps | 358.4 µs | 344.2 µs | 363.7 µs | 407.2 µs | 2,790 | 752,392 |
+| recompute | ML-KEM-1024 | decaps | 412.7 µs | 397.2 µs | 420.2 µs | 476.3 µs | 2,423 | 866,414 |
+| recompute | ML-KEM-1024 | check_ek | 1.1 µs | 1.1 µs | 1.2 µs | 1.1 µs | 913,242 | 2,218 |
+| recompute | ML-KEM-1024 | check_dk | 42.5 µs | 42.0 µs | 44.7 µs | 56.1 µs | 23,556 | 89,064 |
+| balanced | ML-KEM-512 | keygen | 122.8 µs | 120.5 µs | 129.4 µs | 154.0 µs | 8,140 | 257,886 |
+| balanced | ML-KEM-512 | encaps | 139.4 µs | 135.7 µs | 154.9 µs | 205.6 µs | 7,171 | 292,718 |
+| balanced | ML-KEM-512 | decaps | 174.9 µs | 172.6 µs | 178.5 µs | 192.5 µs | 5,718 | 367,116 |
+| balanced | ML-KEM-512 | check_ek | 0.6 µs | 0.6 µs | 0.6 µs | 0.6 µs | 1,721,170 | 1,138 |
+| balanced | ML-KEM-512 | check_dk | 20.9 µs | 20.6 µs | 21.4 µs | 21.3 µs | 47,892 | 43,766 |
+| balanced | ML-KEM-768 | keygen | 203.3 µs | 199.3 µs | 207.6 µs | 223.1 µs | 4,919 | 426,784 |
+| balanced | ML-KEM-768 | encaps | 234.1 µs | 231.1 µs | 239.7 µs | 260.3 µs | 4,272 | 491,450 |
+| balanced | ML-KEM-768 | decaps | 286.3 µs | 282.4 µs | 295.5 µs | 325.5 µs | 3,493 | 601,076 |
+| balanced | ML-KEM-768 | check_ek | 0.8 µs | 0.8 µs | 0.9 µs | 0.8 µs | 1,194,743 | 1,674 |
+| balanced | ML-KEM-768 | check_dk | 31.3 µs | 30.6 µs | 32.1 µs | 38.8 µs | 31,925 | 65,696 |
+| balanced | ML-KEM-1024 | keygen | 328.5 µs | 320.1 µs | 335.3 µs | 362.6 µs | 3,043 | 689,848 |
+| balanced | ML-KEM-1024 | encaps | 284.8 µs | 278.7 µs | 292.8 µs | 320.3 µs | 3,511 | 597,902 |
+| balanced | ML-KEM-1024 | decaps | 337.1 µs | 330.4 µs | 341.8 µs | 363.6 µs | 2,966 | 707,796 |
+| balanced | ML-KEM-1024 | check_ek | 0.9 µs | 0.8 µs | 0.9 µs | 0.9 µs | 1,164,144 | 1,740 |
+| balanced | ML-KEM-1024 | check_dk | 32.7 µs | 32.0 µs | 33.6 µs | 41.9 µs | 30,608 | 68,522 |
 
 Speed of balanced mode relative to recompute (median time ratio):
 
 | Parameter set | keygen | encaps | decaps |
 | --- | ---: | ---: | ---: |
-| ML-KEM-512 | 0.92× | 1.27× | 1.44× |
-| ML-KEM-768 | 1.21× | 1.52× | 1.38× |
-| ML-KEM-1024 | 0.93× | 1.13× | 1.13× |
+| ML-KEM-512 | 1.01× | 1.25× | 1.23× |
+| ML-KEM-768 | 1.01× | 1.23× | 1.19× |
+| ML-KEM-1024 | 0.84× | 1.26× | 1.22× |
 
 ## Method
 
-- **Builds:** host objects use gcc with `-Os`; the Cortex-M4 objects use clang `--target=thumbv7em-none-eabi -mcpu=cortex-m4 -Os` with a stub `string.h`. They are compiled, not linked or run.
+- **Builds:** host objects use gcc 13.3.0 with `-Os -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Werror -fstack-usage` (CMake, Linux x86_64); the Cortex-M4 objects use clang `--target=thumbv7em-none-eabi -mcpu=cortex-m4 -Os` with a stub `string.h`. They are compiled, not linked or run.
+- **Code size** is code plus read-only data (constant tables and unwind tables), read from the section headers with `llvm-objdump -h`.
 - **Host stack figures** come from running the code. **Cortex-M4 figures** come from static analysis of the object code and are upper bounds.
 - **Timing** varies with machine load. Compare runs on the same machine, and use the medians.
 - **Machine-readable copy:** `report/kpi.json` has every figure, for tracking across commits.

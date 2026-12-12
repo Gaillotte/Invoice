@@ -294,7 +294,9 @@ static void encrypt_core(sink_t *sink, const uint8_t *ek, const uint8_t m[32],
   mlkem_invntt(acc);
   cbd_stream(acc, st, coins, (uint8_t)(2 * K), ETA2, 1);
   for (unsigned i = 0; i < N; i++) {
-    int16_t bit = (int16_t)((m[i >> 3] >> (i & 7)) & 1);
+    /* The barrier hides that bit is 0 or 1; without it clang turns the
+     * masked add into a branch on the secret message bit ("Clangover"). */
+    int16_t bit = (int16_t)ct_barrier_u8((uint8_t)((m[i >> 3] >> (i & 7)) & 1));
     acc[i] = (int16_t)(acc[i] + ((-bit) & ((Q + 1) / 2)));
   }
   mlkem_poly_reduce(acc);

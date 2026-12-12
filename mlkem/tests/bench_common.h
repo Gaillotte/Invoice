@@ -1,16 +1,16 @@
-/* Shared by run_vectors and kpi_bench: the table of the three parameter sets,
- * a painted-stack meter, and a monotonic clock. Host-side test code only. */
+/* Shared by run_vectors and kpi_bench: the table of the three parameter sets
+ * and the jobs the stack meter and timer run. Host-side test code only;
+ * the clock and stack meter themselves are in platform.c. */
 #ifndef MLKEM_BENCH_COMMON_H
 #define MLKEM_BENCH_COMMON_H
 
-#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 #include "mlkem.h"
+#include "platform.h"
 
 /* ------------------------------------------------------------ library table */
 
@@ -57,7 +57,7 @@ typedef struct {
   size_t used;
 } job_t;
 
-static __attribute__((noinline)) void run_op(job_t *j)
+static PLAT_NOINLINE void run_op(job_t *j)
 {
   switch (j->op) {
     case OP_KEYGEN: j->a->keypair(j->ek, j->dk, j->d, j->z); break;
@@ -85,38 +85,12 @@ static inline void job_init(job_t *j, const api_t *a)
 
 /* --------------------------------------------------------- stack meter */
 
-#define STK_SIZE (256 * 1024)
-static uint8_t stk[STK_SIZE] __attribute__((aligned(4096)));
-
-/* Runs on a thread whose stack is the buffer stk. Paints the unused part
- * of that buffer below the current frame, makes the call, then finds the
- * deepest byte the call wrote. */
-static void *job_main(void *p)
-{
-  job_t *j = p;
-  volatile uint8_t marker = 0;
-  uintptr_t sp = (uintptr_t)&marker;
-  size_t below = (size_t)(sp - (uintptr_t)stk) - 256; /* keep clear of this frame */
-  memset(stk, 0xA5, below);
-  run_op(j);
-  size_t i = 0;
-  while (i < below && stk[i] == 0xA5) i++;
-  j->used = (size_t)(sp - ((uintptr_t)stk + i));
-  (void)marker;
-  return NULL;
-}
+static void run_op_void(void *j) { run_op((job_t *)j); }
 
 /* Raw peak stack of one call, in bytes below the measuring frame. */
 static inline size_t stack_used_raw(job_t *j)
 {
-  pthread_attr_t at;
-  pthread_t t;
-  pthread_attr_init(&at);
-  pthread_attr_setstack(&at, stk, STK_SIZE);
-  if (pthread_create(&t, &at, job_main, j)) { perror("pthread_create"); exit(2); }
-  pthread_join(t, NULL);
-  pthread_attr_destroy(&at);
-  return j->used;
+  return plat_stack_used(run_op_void, j);
 }
 
 /* Overhead of the measurement itself: an empty call. */
@@ -135,11 +109,6 @@ static inline size_t stack_used(job_t *j, size_t baseline)
   return s > baseline ? s - baseline : 0;
 }
 
-static inline double now_s(void)
-{
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
-}
+static inline double now_s(void) { return plat_now_s(); }
 
 #endif

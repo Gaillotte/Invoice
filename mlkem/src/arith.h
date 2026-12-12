@@ -102,8 +102,11 @@ static inline uint8_t ct_barrier_u8(uint8_t b)
 {
 #if defined(__GNUC__) || defined(__clang__)
   __asm__("" : "+r"(b));
-#endif
   return b;
+#else
+  volatile uint8_t v = b; /* MSVC: no inline asm on x64; force a reload */
+  return v;
+#endif
 }
 
 #endif

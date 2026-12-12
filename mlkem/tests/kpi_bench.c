@@ -8,17 +8,10 @@
  * median, with min, mean and 95th percentile alongside. On x86-64 the median
  * time-stamp-counter delta is recorded too (TSC ticks, not core cycles).
  */
-#define _POSIX_C_SOURCE 200809L
 #include "bench_common.h"
 
-#if defined(__x86_64__) || defined(__i386__)
-#include <x86intrin.h>
-#define HAVE_TSC 1
-static inline uint64_t tsc(void) { return __rdtsc(); }
-#else
-#define HAVE_TSC 0
-static inline uint64_t tsc(void) { return 0; }
-#endif
+#define HAVE_TSC plat_have_ticks()
+static inline uint64_t tsc(void) { return plat_ticks(); }
 
 #ifndef MODE_NAME
 #define MODE_NAME "recompute"
@@ -81,7 +74,7 @@ int main(int argc, char **argv)
 
   fprintf(out, "{\n  \"mode\": \"%s\",\n  \"compiler\": \"%s\",\n  \"cflags\": \"%s\",\n"
           "  \"iterations\": %d,\n  \"stack_baseline_bytes\": %zu,\n  \"tsc\": %s,\n"
-          "  \"results\": [\n", MODE_NAME, __VERSION__, KPI_CFLAGS, iters, base,
+          "  \"results\": [\n", MODE_NAME, PLAT_COMPILER, KPI_CFLAGS, iters, base,
           HAVE_TSC ? "true" : "false");
   int first = 1;
   for (int p = 0; p < 3; p++) {
