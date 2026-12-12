@@ -18,7 +18,7 @@ import tempfile
 
 NOTES = """## Notes and limitations
 
-- **Where the figures come from.** Measured stack and timing come from the host that ran the report. Cortex-M4 stack and code size come from static analysis of a clang Thumb-2 build, which is compiled but not run. There are no Cortex-M cycle counts.
+- **Where the figures come from.** Host stack and timing are measured on the machine that ran the report. Cortex-M4 figures come from two sources: static analysis of a clang Thumb-2 build (worst-case stack, code size) and the gcc-built test firmware run under QEMU (all vectors, measured stack, instruction counts, linked size). There are no Cortex-M cycle counts: QEMU counts instructions, and cycles need a board.
 - **Against the design estimates (ML-KEM-768, Cortex-M4 worst case):** every operation is within the budgets in `kpi_budgets.json`, which are the estimates plus 25%. The extra over the raw estimates is the call frames of the nested sampling, hashing and multiplication helpers, which the estimates did not count.
 - **The API takes input lengths.** `encaps`, `decaps`, `check_ek` and `check_dk` take the length of ek, dk and ct, so that the library performs the FIPS 203 type (length) checks itself. This differs from the fixed-array prototypes in the design document.
 - **Rejections by the test harness.** Wycheproof has 60 invalid vectors whose seed or message has the wrong length. The library takes fixed 32-byte d, z and m, so the harness rejects these and counts them as passed. The run reports them separately.
@@ -116,6 +116,11 @@ def main():
     w("```\n")
     w(vec["rec"][2].rstrip() + "\n")
     w(vec["bal"][2].rstrip() + "\n")
+    qdir = os.path.join(man["source_dir"], "build", "m4-qemu")
+    for mode in ("recompute", "balanced"):
+        q = os.path.join(qdir, "qemu_%s.md" % mode)
+        if os.path.exists(q):
+            w(open(q, encoding="utf-8").read().rstrip() + "\n")
     w("## Constant-time check\n")
     w("Secret inputs (d, z, m, ŝ and z inside dk) are marked undefined under Valgrind memcheck, "
       "which then reports every branch and memory index that depends on them. All three "

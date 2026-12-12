@@ -5,6 +5,7 @@
 #   cmake --build --preset <name>  build
 #   ctest --preset <name>          unit tests, every database vector, KPI budgets
 #   cmake --build --preset <name> --target report   writes report/REPORT.md and KPI.md
+# The m4-qemu preset cross-compiles the test firmware instead (target/).
 cmake_minimum_required(VERSION 3.21)
 # Size-optimised by default on every generator (otherwise Windows defaults to a
 # Debug build, whose /RTC1 and -O0 clash with the library's -Os / /O1).
@@ -20,6 +21,22 @@ set(MLKEM_DB_XZ "${CMAKE_CURRENT_SOURCE_DIR}/../testvectors/mlkem_vectors.sqlite
     CACHE FILEPATH "Compressed test-vector database")
 
 find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+
+# Test-vector database, unpacked with Python's lzma (no xz needed).
+set(MLKEM_DB "${CMAKE_BINARY_DIR}/mlkem_vectors.sqlite")
+add_custom_command(OUTPUT "${MLKEM_DB}"
+  COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/unpack_db.py"
+          "${MLKEM_DB_XZ}" "${MLKEM_DB}"
+  DEPENDS "${MLKEM_DB_XZ}" tools/unpack_db.py
+  COMMENT "Unpacking the test-vector database")
+add_custom_target(vectors_db ALL DEPENDS "${MLKEM_DB}")
+
+# Cross build for Cortex-M (preset m4-qemu): firmware and QEMU tests only.
+if(CMAKE_CROSSCOMPILING)
+  enable_testing()
+  add_subdirectory(target)
+  return()
+endif()
 
 # ------------------------------------------------------------------ flags
 if(MSVC AND NOT CMAKE_C_COMPILER_ID STREQUAL "Clang")
@@ -147,14 +164,6 @@ foreach(variant "run_vectors;mlkem;recompute" "run_vectors_balanced;mlkem_balanc
   target_link_libraries(${exe} PRIVATE ${lib} mlkem_platform)
 endforeach()
 
-# Test-vector database, unpacked with Python's lzma (no xz needed).
-set(MLKEM_DB "${CMAKE_BINARY_DIR}/mlkem_vectors.sqlite")
-add_custom_command(OUTPUT "${MLKEM_DB}"
-  COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/unpack_db.py"
-          "${MLKEM_DB_XZ}" "${MLKEM_DB}"
-  DEPENDS "${MLKEM_DB_XZ}" tools/unpack_db.py
-  COMMENT "Unpacking the test-vector database")
-add_custom_target(vectors_db ALL DEPENDS "${MLKEM_DB}")
 
 # --------------------------------------------------- constant-time check
 # Valgrind memcheck: Linux (and other Valgrind platforms) only.

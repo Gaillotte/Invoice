@@ -207,6 +207,8 @@ def main():
                     help="reuse the last benchmark JSON instead of running kpi_bench")
     ap.add_argument("--out-md", required=True)
     ap.add_argument("--out-json", required=True)
+    ap.add_argument("--qemu-dir", help="build folder of the m4-qemu preset, for the measured "
+                    "Cortex-M4 figures (default: build/m4-qemu next to this build)")
     a = ap.parse_args()
     man = json.load(open(a.manifest))
     bdir = man["build_dir"]
@@ -230,6 +232,26 @@ def main():
     m4dir = os.path.join(bdir, "m4")
     have_m4 = build_m4(man.get("arm_clang") or tool("clang"), man["source_dir"], m4dir)
     m4 = m4_analysis(m4dir, objdump) if have_m4 else {}
+
+    # Measured Cortex-M4 figures from the QEMU tests (ctest --preset m4-qemu), if run.
+    qdir = a.qemu_dir or os.path.join(man["source_dir"], "build", "m4-qemu")
+    qemu = {}
+    for mode in MODES:
+        path = os.path.join(qdir, "qemu_%s.json" % mode)
+        if os.path.exists(path):
+            doc = json.load(open(path))
+            doc["file_time"] = datetime.datetime.fromtimestamp(
+                os.path.getmtime(path), datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            doc["by"] = {(r["ps"], r["op"]): r for r in doc["results"]}
+            qemu[mode] = doc
+
+    def q_flash(mode, ps):
+        cs = qemu[mode].get("code_size", {})
+        tag = "rec" if mode == "recompute" else "bal"
+        parts = ("fwlib_common", "fwlib_%s_%s" % (tag, PSNUM[ps]))
+        if not all(p in cs for p in parts):
+            return None
+        return sum(cs[p]["flash"] for p in parts)
 
     host = {}
     common = [o for o in re.split(r"[;,]", man["host_objects"]["common"]) if o]
@@ -287,14 +309,30 @@ def main():
     if have_m4:
         s = m4[("recompute", "ML-KEM-768")]["stack"]
         w("| Worst-case stack, Cortex-M4 | %s | %s | %s |" % tuple(fmt_b(s[o]) for o in OPS[:3]))
+    if "recompute" in qemu:
+        q = qemu["recompute"]["by"]
+        w("| Peak stack, Cortex-M4 under QEMU (measured) | %s | %s | %s |" %
+          tuple(fmt_b(q[("ML-KEM-768", o)]["stack_bytes"]) for o in OPS[:3]))
     w("| Peak stack, host (measured) | %s | %s | %s |" %
       tuple(fmt_b(bench[("recompute", "ML-KEM-768", o)]["stack_bytes"]) for o in OPS[:3]))
     w("| Static RAM (.data + .bss) | 0 B | 0 B | 0 B |")
     w("| Median time, host | %s | %s | %s |" %
       tuple("%.0f µs" % bench[("recompute", "ML-KEM-768", o)]["us_median"] for o in OPS[:3]))
+    if "recompute" in qemu:
+        q = qemu["recompute"]["by"]
+        w("| Instructions, Cortex-M4 under QEMU | %s | %s | %s |" %
+          tuple(format(q[("ML-KEM-768", o)]["insn_median"], ",") for o in OPS[:3]))
     if have_m4:
         fl = sum(v[0] for v in m4[("recompute", "ML-KEM-768")]["objects"].values())
-        w("\nCode size (flash), Cortex-M4 Thumb-2, ML-KEM-768 alone: **%s**." % fmt_b(fl))
+        line = "\nCode size (flash), Cortex-M4, ML-KEM-768 alone: **%s** (clang objects)" % fmt_b(fl)
+        if "recompute" in qemu and q_flash("recompute", "ML-KEM-768"):
+            line += ", **%s** linked with gcc in the QEMU firmware" % fmt_b(q_flash("recompute", "ML-KEM-768"))
+        w(line + ".")
+    if qemu:
+        v = qemu.get("recompute", next(iter(qemu.values())))["vectors"]
+        w("\nOn the emulated Cortex-M4: %d of %d database vectors passed%s." % (
+            v["passed"], v["total"],
+            "" if v.get("sample_every", 1) == 1 else " (every %dth vector)" % v["sample_every"]))
     w("")
 
     # ---- budgets
@@ -424,6 +462,56 @@ def main():
             for o in OPS[:3])))
     w("")
 
+    # ---- Cortex-M4 under QEMU
+    w("## Cortex-M4 under QEMU (measured)\n")
+    if not qemu:
+        w("Not run in this build. Run `ctest --preset m4-qemu` (or `make qemu`), then build the "
+          "`kpi` target again; the figures are read from `build/m4-qemu/qemu_*.json`.\n")
+    else:
+        any_doc = next(iter(qemu.values()))
+        w("The test firmware (`target/`) runs every database vector on QEMU's `%s` machine "
+          "(Cortex-M4), built with arm-none-eabi-gcc `-Os`. Stack is measured on the target by "
+          "painting; instructions come from SysTick under `-icount`. Results from %s.\n"
+          % (any_doc.get("where", "?").replace("QEMU ", ""), any_doc["file_time"]))
+        w("| Mode | Vectors passed |")
+        w("| --- | ---: |")
+        for mode in MODES:
+            if mode in qemu:
+                v = qemu[mode]["vectors"]
+                w("| %s | %d of %d%s |" % (mode, v["passed"], v["total"],
+                                          "" if v.get("sample_every", 1) == 1
+                                          else " (every %dth)" % v["sample_every"]))
+        w("")
+        w("Measured stack on the target against the static worst case of the clang build, and "
+          "instructions per call (median). Instruction counts are not cycles: on a real "
+          "Cortex-M4 loads, multiplies, taken branches and flash wait states add cycles.\n")
+        w("| Mode | Parameter set | Operation | Stack, measured (gcc) | Worst case (clang) | Instructions |")
+        w("| --- | --- | --- | ---: | ---: | ---: |")
+        for mode in MODES:
+            if mode not in qemu:
+                continue
+            for ps in PS:
+                for op in OPS[:3]:
+                    r = qemu[mode]["by"].get((ps, op))
+                    if not r:
+                        continue
+                    wc = fmt_b(m4[(mode, ps)]["stack"][op]) if have_m4 else "—"
+                    ins = format(r["insn_median"], ",") if r["insn_median"] is not None else "—"
+                    w("| %s | %s | %s | %s | %s | %s |" % (mode, ps, op, fmt_b(r["stack_bytes"]),
+                                                         wc, ins))
+        w("")
+        w("Linked flash of the library in the firmware (gcc, `--gc-sections`; Keccak and "
+          "arithmetic plus one parameter set). `memcpy`, `memset` and `memcmp` from newlib-nano "
+          "add %s for the whole firmware.\n"
+          % fmt_b(any_doc.get("code_size", {}).get("libc", {}).get("flash", 0)))
+        w("| Mode | ML-KEM-512 | ML-KEM-768 | ML-KEM-1024 |")
+        w("| --- | ---: | ---: | ---: |")
+        for mode in MODES:
+            if mode in qemu:
+                w("| %s | %s |" % (mode, " | ".join(
+                    fmt_b(q_flash(mode, ps)) if q_flash(mode, ps) else "—" for ps in PS)))
+        w("")
+
     # ---- method
     w("## Method\n")
     w("- **Builds:** host objects use %s with `%s` (CMake, %s); the Cortex-M4 objects use clang "
@@ -436,6 +524,9 @@ def main():
       "static analysis of the object code and are upper bounds.")
     w("- **Timing** varies with machine load. Compare runs on the same machine, and use the "
       "medians.")
+    w("- **Cortex-M4 under QEMU:** measured, but QEMU counts instructions, not cycles. Real "
+      "cycle counts need a board (DWT cycle counter); the same firmware protocol works over a "
+      "board's UART with `tools/qemu_runner.py --serial`.")
     w("- **Machine-readable copy:** `report/kpi.json` has every figure, for tracking across "
       "commits.")
     w("")
@@ -448,6 +539,7 @@ def main():
                  "system": man.get("system"),
                  "iterations": rec.get("iterations")},
         "results": [],
+        "qemu": {m: {k: v for k, v in d.items() if k != "by"} for m, d in qemu.items()},
     }
     for mode in MODES:
         for ps in PS:

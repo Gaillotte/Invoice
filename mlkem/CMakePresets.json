@@ -36,18 +36,26 @@
       "inherits": "base",
       "cacheVariables": { "CMAKE_C_COMPILER": "cl" },
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "m4-qemu",
+      "displayName": "Cortex-M4 firmware, tested under QEMU (needs arm-none-eabi-gcc and qemu-system-arm)",
+      "inherits": "base",
+      "toolchainFile": "${sourceDir}/cmake/arm-none-eabi.cmake"
     }
   ],
   "buildPresets": [
     { "name": "linux-gcc", "configurePreset": "linux-gcc" },
     { "name": "linux-clang", "configurePreset": "linux-clang" },
     { "name": "windows-clang", "configurePreset": "windows-clang" },
-    { "name": "windows-msvc", "configurePreset": "windows-msvc" }
+    { "name": "windows-msvc", "configurePreset": "windows-msvc" },
+    { "name": "m4-qemu", "configurePreset": "m4-qemu" }
   ],
   "testPresets": [
     { "name": "linux-gcc", "configurePreset": "linux-gcc", "output": { "outputOnFailure": true } },
     { "name": "linux-clang", "configurePreset": "linux-clang", "output": { "outputOnFailure": true } },
     { "name": "windows-clang", "configurePreset": "windows-clang", "output": { "outputOnFailure": true } },
-    { "name": "windows-msvc", "configurePreset": "windows-msvc", "output": { "outputOnFailure": true } }
+    { "name": "windows-msvc", "configurePreset": "windows-msvc", "output": { "outputOnFailure": true } },
+    { "name": "m4-qemu", "configurePreset": "m4-qemu", "output": { "outputOnFailure": true } }
   ]
 }

@@ -73,10 +73,21 @@ The `windows-msvc` preset builds with Microsoft's `cl` instead. Run it from a "D
 make                       # configure and build (preset linux-gcc)
 make test                  # = ctest: unit tests, all vectors, KPI budgets, constant-time check
 make report                # writes report/REPORT.md and report/KPI.md
+make qemu                  # Cortex-M4 firmware: every vector under QEMU (preset m4-qemu)
 make PRESET=linux-clang test
 ```
 
 `make` is only a shortcut: `cmake --preset linux-gcc`, `cmake --build --preset linux-gcc` and `ctest --preset linux-gcc` do the same.
+
+### Cortex-M4 under QEMU
+
+```sh
+cmake --preset m4-qemu
+cmake --build --preset m4-qemu
+ctest --preset m4-qemu
+```
+
+This builds the test firmware in `target/` with arm-none-eabi-gcc and runs all 10,830 vectors on QEMU's `mps2-an386` machine (a Cortex-M4), in about 20 seconds per memory mode. Building the `kpi` or `report` target afterwards adds the measured stack, the instruction counts and the linked size to the reports. `target/README.md` explains the protocol and how to run the same tests on a real board over its UART.
 
 ### What the tests cover
 
@@ -86,6 +97,8 @@ make PRESET=linux-clang test
 | `vectors_recompute`, `vectors_balanced` | All 10,830 database vectors, in each memory mode | yes | yes |
 | `kpi_budgets` | Measures stack and timing, builds for Cortex-M4, checks `kpi_budgets.json` | yes | yes |
 | `ct_check`, `ct_sanity` | Valgrind constant-time check and its negative control | — (no Valgrind; runs in CI, or in WSL2) | yes |
+| `qemu_recompute`, `qemu_balanced` (preset `m4-qemu`) | All vectors on an emulated Cortex-M4; measured stack, instruction counts, linked size | yes | yes |
+| `qemu_*_uart` (preset `m4-qemu`) | The board path: same firmware protocol over the UART, every 100th vector | yes | yes |
 
 - **Targets.** `kpi` writes `report/KPI.md` and `report/kpi.json`. `report` runs everything and writes `report/REPORT.md`. The `kpi_budgets` test writes its copy into the build folder, so running the tests never changes tracked files.
 - **Fewer timed calls.** Configure with `-DMLKEM_KPI_ITERS=200` to reduce the number of timed calls per operation (default 2000).
@@ -116,10 +129,13 @@ For an embedded target, compile `src/fips202.c`, `src/arith.c` and `src/mlkem.c`
 | `tools/setup-windows.ps1` | Installs the Windows tools with winget |
 | `CMakeLists.txt`, `CMakePresets.json` | The build, for every platform |
 | `third_party/sqlite` | SQLite 3.52.0 amalgamation, used by the vector runner only |
+| `target/` | Cortex-M4 test firmware: startup, linker script, board support, request loop |
+| `tools/qemu_runner.py` | Runs the database on the firmware under QEMU or on a board; on-target KPIs |
+| `cmake/arm-none-eabi.cmake` | Toolchain file for the `m4-qemu` preset |
 
 ## Limits
 
-- Timing is from an x86-64 host. Cortex-M4 figures come from static analysis, because no board or emulator was available; on a target, time each call with the DWT cycle counter.
+- **Cortex-M4 timing is in instructions, not cycles.** The Cortex-M4 figures are measured under QEMU, which counts instructions; cycle counts need a real board. The firmware and runner are ready for one: see `target/README.md`.
 - The constant-time check runs on the shipped `-Os` code with both gcc and clang. Clang showed why both are needed: without a value barrier it compiled the message encoding into a branch on secret bits (the "Clangover" pattern), which gcc did not. Check the disassembly for your own compiler and target.
 - `Compress` uses 64-bit multiplications, which are variable-time on some cores (for example Cortex-M3). Check the target's disassembly before deploying.
 - Seed-only key storage, masking and fault countermeasures from the design document are not implemented.
