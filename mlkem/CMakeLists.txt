@@ -6,6 +6,11 @@
 #   ctest --preset <name>          unit tests, every database vector, KPI budgets
 #   cmake --build --preset <name> --target report   writes report/REPORT.md and KPI.md
 cmake_minimum_required(VERSION 3.21)
+# Size-optimised by default on every generator (otherwise Windows defaults to a
+# Debug build, whose /RTC1 and -O0 clash with the library's -Os / /O1).
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE MinSizeRel CACHE STRING "Build type" FORCE)
+endif()
 project(mlkem LANGUAGES C)
 
 option(MLKEM_WERROR "Treat warnings as errors in the library and tests" ON)
@@ -94,7 +99,8 @@ if(MLKEM_SYSTEM_SQLITE)
   add_library(mlkem_sqlite ALIAS SQLite::SQLite3)
 else()
   add_library(mlkem_sqlite_lib STATIC third_party/sqlite/sqlite3.c)
-  target_include_directories(mlkem_sqlite_lib PUBLIC third_party/sqlite)
+  # SYSTEM: sqlite3.h uses __int64 on Windows, which -Wpedantic would flag.
+  target_include_directories(mlkem_sqlite_lib SYSTEM PUBLIC third_party/sqlite)
   target_compile_definitions(mlkem_sqlite_lib PRIVATE
     SQLITE_THREADSAFE=0 SQLITE_OMIT_LOAD_EXTENSION SQLITE_DEFAULT_MEMSTATUS=0)
   if(MLKEM_MSVC_DRIVER)
