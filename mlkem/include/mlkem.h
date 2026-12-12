@@ -41,7 +41,8 @@ extern "C" {
 #define MLKEM1024_CT_BYTES  1568
 
 #define MLKEM_DECLARE_API(ps, EK, DK, CT)                                          \
-  /* ML-KEM.KeyGen_internal(d, z): writes ek and dk. */                            \
+  /* ML-KEM.KeyGen_internal(d, z): writes ek and dk. dk doubles as scratch,      \
+   * so ek and dk must not overlap d or z. */                                      \
   int mlkem##ps##_keypair_derand(uint8_t ek[EK], uint8_t dk[DK],                    \
                                  const uint8_t d[32], const uint8_t z[32]);         \
   /* ML-KEM.Encaps_internal(ek, m): checks ek, writes ct and the shared key. */     \

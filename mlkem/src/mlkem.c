@@ -343,18 +343,20 @@ int NS(keypair_derand)(uint8_t ek[EK_BYTES], uint8_t dk[DK_BYTES],
 {
   keccak_t st;
   int16_t acc[N]; /* the only polynomial in RAM */
-  uint8_t rs[64]; /* rho || sigma */
   uint8_t kbyte = K;
   uint8_t *ek_in_dk = dk + DK_EK_OFF;
+  /* rho and sigma live in the output: rho in its final place at the end of
+   * ek, sigma in the H(ek) slot until H(ek) overwrites it. No stack copy. */
+  uint8_t *rho = ek_in_dk + POLYBYTES * K, *sigma = dk + DK_H_OFF;
 
   /* (rho, sigma) = G(d || k) */
   mlkem_keccak_init(&st, SHA3_512_RATE);
   mlkem_keccak_absorb(&st, d, 32);
   mlkem_keccak_absorb(&st, &kbyte, 1);
   mlkem_keccak_finalize(&st, DS_SHA3);
-  mlkem_keccak_squeeze(&st, rs, 64);
-  MLKEM_DECLASSIFY(rs, 32); /* rho is public */
-  const uint8_t *rho = rs, *sigma = rs + 32;
+  mlkem_keccak_squeeze(&st, rho, 32);
+  mlkem_keccak_squeeze(&st, sigma, 32);
+  MLKEM_DECLASSIFY(rho, 32); /* rho is public */
 
   /* s-hat_j, packed straight into dk. */
   for (unsigned j = 0; j < K; j++) {
@@ -374,16 +376,13 @@ int NS(keypair_derand)(uint8_t ek[EK_BYTES], uint8_t dk[DK_BYTES],
     mlkem_poly_reduce(acc);
     mlkem_pack12(ek_in_dk + POLYBYTES * i, acc);
   }
-  memcpy(ek_in_dk + POLYBYTES * K, rho, 32);
-
-  /* dk = s-hat || ek || H(ek) || z */
+  /* dk = s-hat || ek || H(ek) || z (H(ek) overwrites sigma) */
   mlkem_sha3_256(&st, dk + DK_H_OFF, ek_in_dk, EK_BYTES);
   memcpy(dk + DK_Z_OFF, z, 32);
   memcpy(ek, ek_in_dk, EK_BYTES);
 
   mlkem_wipe(&st, sizeof st);
   mlkem_wipe(acc, sizeof acc);
-  mlkem_wipe(rs, sizeof rs);
   return 0;
 }
 
@@ -398,13 +397,12 @@ int NS(encaps_derand)(uint8_t ct[CT_BYTES], uint8_t ss[32], const uint8_t *ek,
   keccak_t st;
   int16_t acc[N];
   rscratch_t rs;
-  uint8_t kr[64]; /* K || r */
-  uint8_t h[32];
+  uint8_t kr[64]; /* H(ek) in the upper half first, then K || r */
 
-  mlkem_sha3_256(&st, h, ek, EK_BYTES);
+  mlkem_sha3_256(&st, kr + 32, ek, EK_BYTES);
   mlkem_keccak_init(&st, SHA3_512_RATE); /* (K, r) = G(m || H(ek)) */
   mlkem_keccak_absorb(&st, m, 32);
-  mlkem_keccak_absorb(&st, h, 32);
+  mlkem_keccak_absorb(&st, kr + 32, 32);
   mlkem_keccak_finalize(&st, DS_SHA3);
   mlkem_keccak_squeeze(&st, kr, 64);
 

@@ -2,7 +2,8 @@
 #   make            build everything
 #   make test       unit tests + all database vectors, both r-hat modes
 #   make ctcheck    constant-time check under Valgrind
-#   make report     full run, writes report/REPORT.md
+#   make kpi        stack / RAM / code size / speed, writes report/KPI.md
+#   make report     full run, writes report/REPORT.md and report/KPI.md
 CC      ?= cc
 OPT     ?= -Os
 CFLAGS  ?= $(OPT) -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Werror
@@ -67,19 +68,58 @@ ctcheck: $(B)/ct_check $(B)/ct_sanity
 $(DB): $(DB).xz
 	xz -dk $<
 
-# Static frame sizes of the public entry points, from -fstack-usage.
-$(B)/stack_usage.txt: all
-	cat $(B)/rec/*.su $(B)/bal/*.su $(B)/*.su > $@
+# ---- KPI: stack, RAM, code size, performance --------------------------------
+KPI_ITERS ?= 2000
+PYTHON    ?= python3
+# Cortex-M4 cross-compile (compiled only, never linked or run). Override
+# ARM_CC to use another toolchain; the target is skipped if it is missing.
+ARM_CC    ?= clang --target=thumbv7em-none-eabi -mcpu=cortex-m4 -mthumb
+ARM_FLAGS := -Os -std=c99 -ffreestanding -fno-common -ffunction-sections \
+             -Wall -Wextra -Werror -Iinclude -Isrc -Itests/stubs -fstack-usage
+M4 := $(B)/m4
+
+$(B)/kpi_bench: tests/kpi_bench.c tests/bench_common.h $(B)/libmlkem.a
+	$(CC) $(CFLAGS) -DMODE_NAME='"recompute"' -DKPI_CFLAGS='"$(OPT)"' $< -L$(B) -lmlkem -lpthread -o $@
+$(B)/kpi_bench_balanced: tests/kpi_bench.c tests/bench_common.h $(B)/libmlkem_balanced.a
+	$(CC) $(CFLAGS) -DMODE_NAME='"balanced"' -DKPI_CFLAGS='"$(OPT)"' $< -L$(B) -lmlkem_balanced -lpthread -o $@
+
+$(M4) $(M4)/recompute $(M4)/balanced:
+	mkdir -p $@
+$(M4)/%.o: src/%.c src/*.h include/mlkem.h | $(M4)
+	$(ARM_CC) $(ARM_FLAGS) -c $< -o $@
+define M4RULES
+$(M4)/recompute/mlkem$(1).o: src/mlkem.c src/*.h include/mlkem.h | $(M4)/recompute
+	$$(ARM_CC) $$(ARM_FLAGS) -DMLKEM_K=$(2) -DMLKEM_RECOMPUTE_R=1 -c $$< -o $$@
+$(M4)/balanced/mlkem$(1).o: src/mlkem.c src/*.h include/mlkem.h | $(M4)/balanced
+	$$(ARM_CC) $$(ARM_FLAGS) -DMLKEM_K=$(2) -DMLKEM_RECOMPUTE_R=0 -c $$< -o $$@
+endef
+$(foreach p,$(PS),$(eval $(call M4RULES,$(word 1,$(subst :, ,$(p))),$(word 2,$(subst :, ,$(p))))))
+M4_OBJ := $(M4)/fips202.o $(M4)/arith.o \
+          $(foreach m,recompute balanced,$(foreach n,512 768 1024,$(M4)/$(m)/mlkem$(n).o))
+
+# Builds the Cortex-M4 objects if the cross compiler works, else skips them.
+m4objs:
+	@if echo 'int x;' | $(ARM_CC) -x c -c - -o /dev/null 2>/dev/null; then \
+	  $(MAKE) --no-print-directory $(M4_OBJ); \
+	else echo "note: no Cortex-M4 cross compiler ($(ARM_CC)); M4 figures skipped"; fi
+
+kpi: $(B)/kpi_bench $(B)/kpi_bench_balanced all m4objs
+	$(B)/kpi_bench --iterations $(KPI_ITERS) --out $(B)/kpi_recompute.json
+	$(B)/kpi_bench_balanced --iterations $(KPI_ITERS) --out $(B)/kpi_balanced.json
+	$(PYTHON) tools/kpi_report.py --bench $(B)/kpi_recompute.json $(B)/kpi_balanced.json \
+	  --build $(B) --m4 $(M4) --budgets kpi_budgets.json \
+	  --out-md report/KPI.md --out-json report/kpi.json
 
 test: all $(DB)
 	$(B)/unit_tests
 	$(B)/run_vectors --db $(DB)
 	$(B)/run_vectors_balanced --db $(DB)
+	$(MAKE) --no-print-directory kpi
 
-report: all $(B)/ct_sanity $(DB) $(B)/stack_usage.txt
+report: all $(B)/ct_sanity $(DB) kpi
 	./make_report.sh $(B) $(DB) report/REPORT.md
 
 clean:
 	rm -rf $(B)
 
-.PHONY: all test ctcheck report clean
+.PHONY: all test ctcheck report clean kpi m4objs

@@ -6,13 +6,15 @@ All 10,830 vectors in `../testvectors` pass in both memory modes, and the consta
 
 ## Memory
 
-Measured peak stack, ML-KEM-768, including every callee (x86-64 host build, `-Os`):
+Stack for ML-KEM-768, including every callee. Cortex-M4 figures are worst cases from the call graph of a clang Thumb-2 build; host figures are measured on x86-64 with `-Os`:
 
-| Operation | Recompute mode (default) | Balanced mode |
-| --- | ---: | ---: |
-| Key generation | 887 B | 967 B |
-| Encapsulation | 1,559 B | 2,263 B |
-| Decapsulation | 1,639 B | 2,343 B |
+| Operation | Recompute (default), Cortex-M4 | Recompute, host | Balanced, Cortex-M4 | Balanced, host |
+| --- | ---: | ---: | ---: | ---: |
+| Key generation | 984 B | 839 B | 976 B | 903 B |
+| Encapsulation | 1,640 B | 1,543 B | 2,272 B | 2,247 B |
+| Decapsulation | 1,736 B | 1,639 B | 2,368 B | 2,343 B |
+
+Code size on a Cortex-M4 is about 6.1 KB of flash for one parameter set. Full figures, including RAM totals and timing, are in [`report/KPI.md`](report/KPI.md).
 
 There is no heap, no writable global state and no recursion. Key and ciphertext buffers belong to the caller, and the encapsulation key may sit in flash.
 
@@ -50,8 +52,11 @@ int mlkem768_check_dk(const uint8_t *dk, size_t dk_len);   /* hash check */
 make            # libraries, unit tests, vector runner, constant-time check
 make test       # unit tests + every database vector, both modes
 make ctcheck    # constant-time check under Valgrind
+make kpi        # stack / RAM / code size / speed, writes report/KPI.md
 make report     # all of the above, writes report/REPORT.md
 ```
+
+`make test` ends with `make kpi`, which fails if a budget in `kpi_budgets.json` is exceeded. Set `KPI_ITERS` to change the number of timed calls (default 2000). The Cortex-M4 figures need clang with the Arm target and the LLVM binutils; without them, `make kpi` skips them and reports host figures only.
 
 Running the vectors needs the SQLite development library and the database (`make` unpacks `../testvectors/mlkem_vectors.sqlite.xz`). The constant-time check needs Valgrind.
 
@@ -66,12 +71,15 @@ For an embedded target, compile `src/fips202.c`, `src/arith.c` and `src/mlkem.c`
 | `src/arith.c`, `src/arith.h` | Montgomery/Barrett arithmetic, NTT, compression, packing |
 | `src/fips202.c`, `src/fips202.h` | Compact Keccak-f[1600], SHA3-256/512, SHAKE128/256 |
 | `tests/unit_tests.c` | Hash known answers, exhaustive compression tests, NTT checks |
-| `tests/run_vectors.c` | Runs every database vector; measures stack and time; writes the report section |
+| `tests/run_vectors.c` | Runs every database vector and writes the report section |
+| `tests/kpi_bench.c`, `tests/bench_common.h` | Measures peak stack and timing of every operation |
+| `tools/kpi_report.py` | Cortex-M4 call-graph stack and code size; writes `report/KPI.md` and `report/kpi.json` |
+| `kpi_budgets.json` | Stack (and optional flash) budgets checked by `make kpi` |
 | `tests/ct_check.c` | Valgrind constant-time check |
 | `make_report.sh` | Assembles `report/REPORT.md` |
 
 ## Limits
 
-- Measurements are from an x86-64 host, not yet from a microcontroller.
+- Timing is from an x86-64 host. Cortex-M4 figures come from static analysis, because no board or emulator was available; on a target, time each call with the DWT cycle counter.
 - `Compress` uses 64-bit multiplications, which are variable-time on some cores (for example Cortex-M3). Check the target's disassembly before deploying.
 - Seed-only key storage, masking and fault countermeasures from the design document are not implemented.

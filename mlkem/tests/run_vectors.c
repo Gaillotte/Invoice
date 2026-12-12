@@ -1,58 +1,20 @@
 /*
  * Runs every ML-KEM vector in the test-vector database against the library
- * and writes a Markdown report: results by source, parameter set and
- * operation; every failure; measured peak stack per operation; timing.
+ * and writes a Markdown report section: results by source, parameter set
+ * and operation, and every failure. KPIs come from kpi_bench.
  *
  *   run_vectors --db mlkem_vectors.sqlite [--out report.md] [--max-failures N]
  *
  * Exit status: 0 if every vector passed, 1 otherwise.
  */
 #define _POSIX_C_SOURCE 200809L
-#include <pthread.h>
-#include <stdint.h>
 #include <sqlite3.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <time.h>
 
-#include "mlkem.h"
+#include "bench_common.h"
 
 #ifndef MODE_NAME
 #define MODE_NAME "recompute"
 #endif
-
-/* ------------------------------------------------------------ library table */
-
-typedef struct {
-  const char *name;
-  size_t ek_len, dk_len, ct_len;
-  int (*keypair)(uint8_t *, uint8_t *, const uint8_t *, const uint8_t *);
-  int (*encaps)(uint8_t *, uint8_t *, const uint8_t *, size_t, const uint8_t *);
-  int (*decaps)(uint8_t *, const uint8_t *, size_t, const uint8_t *, size_t);
-  int (*check_ek)(const uint8_t *, size_t);
-  int (*check_dk)(const uint8_t *, size_t);
-  double design_kb[3]; /* design-document estimate for keygen, encaps, decaps */
-} api_t;
-
-static const api_t APIS[3] = {
-  {"ML-KEM-512", MLKEM512_EK_BYTES, MLKEM512_DK_BYTES, MLKEM512_CT_BYTES,
-   mlkem512_keypair_derand, mlkem512_encaps_derand, mlkem512_decaps,
-   mlkem512_check_ek, mlkem512_check_dk, {0, 0, 0}},
-  {"ML-KEM-768", MLKEM768_EK_BYTES, MLKEM768_DK_BYTES, MLKEM768_CT_BYTES,
-   mlkem768_keypair_derand, mlkem768_encaps_derand, mlkem768_decaps,
-   mlkem768_check_ek, mlkem768_check_dk, {0.8, 1.3, 1.5}},
-  {"ML-KEM-1024", MLKEM1024_EK_BYTES, MLKEM1024_DK_BYTES, MLKEM1024_CT_BYTES,
-   mlkem1024_keypair_derand, mlkem1024_encaps_derand, mlkem1024_decaps,
-   mlkem1024_check_ek, mlkem1024_check_dk, {0, 0, 0}},
-};
-
-static const api_t *api_for(const char *ps)
-{
-  for (int i = 0; i < 3; i++)
-    if (strcmp(APIS[i].name, ps) == 0) return &APIS[i];
-  return NULL;
-}
 
 /* -------------------------------------------------------------- vector rows */
 
@@ -238,69 +200,6 @@ static stat_t *stat_for(const row_t *r)
   return s;
 }
 
-/* --------------------------------------------------------- stack measure */
-
-#define STK_SIZE (256 * 1024)
-static uint8_t stk[STK_SIZE] __attribute__((aligned(4096)));
-
-typedef struct {
-  const api_t *a;
-  int op; /* 0 none, 1 keygen, 2 encaps, 3 decaps, 4 check_ek, 5 check_dk */
-  uint8_t d[32], z[32], m[32];
-  uint8_t ek[MLKEM1024_EK_BYTES], dk[MLKEM1024_DK_BYTES], ct[MLKEM1024_CT_BYTES], ss[32];
-  size_t used;
-} job_t;
-
-static __attribute__((noinline)) void run_op(job_t *j)
-{
-  switch (j->op) {
-    case 1: j->a->keypair(j->ek, j->dk, j->d, j->z); break;
-    case 2: j->a->encaps(j->ct, j->ss, j->ek, j->a->ek_len, j->m); break;
-    case 3: j->a->decaps(j->ss, j->ct, j->a->ct_len, j->dk, j->a->dk_len); break;
-    case 4: j->a->check_ek(j->ek, j->a->ek_len); break;
-    case 5: j->a->check_dk(j->dk, j->a->dk_len); break;
-    default: break;
-  }
-}
-
-/* Runs on a thread whose stack is the buffer stk. Paints the unused part
- * of that buffer below the current frame, makes the call, then finds the
- * deepest byte the call wrote. */
-static void *job_main(void *p)
-{
-  job_t *j = p;
-  volatile uint8_t marker = 0;
-  uintptr_t sp = (uintptr_t)&marker;
-  size_t below = (size_t)(sp - (uintptr_t)stk) - 256; /* keep clear of this frame */
-  memset(stk, 0xA5, below);
-  run_op(j);
-  size_t i = 0;
-  while (i < below && stk[i] == 0xA5) i++;
-  j->used = (size_t)(sp - ((uintptr_t)stk + i));
-  (void)marker;
-  return NULL;
-}
-
-/* Peak stack of one call, in bytes below the caller's frame. */
-static size_t stack_used(job_t *j)
-{
-  pthread_attr_t at;
-  pthread_t t;
-  pthread_attr_init(&at);
-  pthread_attr_setstack(&at, stk, STK_SIZE);
-  if (pthread_create(&t, &at, job_main, j)) { perror("pthread_create"); exit(2); }
-  pthread_join(t, NULL);
-  pthread_attr_destroy(&at);
-  return j->used;
-}
-
-static double now_s(void)
-{
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
-}
-
 /* ------------------------------------------------------------------- main */
 
 int main(int argc, char **argv)
@@ -408,64 +307,7 @@ int main(int argc, char **argv)
   }
   free(failbuf);
 
-  /* Stack and timing, on fixed inputs for each parameter set. */
-  static job_t job;
-  size_t base;
-  memset(&job, 0, sizeof job);
-  job.a = &APIS[0];
-  job.op = 0;
-  base = stack_used(&job);
-
-  fprintf(out, "### Peak stack per operation\n\n");
-  fprintf(out, "Measured by filling the unused stack with a pattern, making the call, and "
-          "finding the deepest byte it wrote; an empty call (%zu bytes) is subtracted, so "
-          "\"negligible\" means no deeper than an empty call. "
-          "Host x86-64 build with the flags above; a 32-bit microcontroller build will "
-          "differ somewhat.\n\n", base);
-  fprintf(out, "| Parameter set | keygen | encaps | decaps | check_ek | check_dk | Design estimate (keygen / encaps / decaps) |\n");
-  fprintf(out, "| --- | ---: | ---: | ---: | ---: | ---: | --- |\n");
-  for (int i = 0; i < 3; i++) {
-    size_t u[6];
-    job.a = &APIS[i];
-    for (int b = 0; b < 32; b++) { job.d[b] = (uint8_t)b; job.z[b] = (uint8_t)(b + 32); job.m[b] = (uint8_t)(b + 64); }
-    for (int op = 1; op <= 5; op++) {
-      job.op = op;
-      size_t s = stack_used(&job);
-      u[op] = s > base ? s - base : 0;
-    }
-    char est[64] = "not estimated";
-    if (APIS[i].design_kb[0] > 0)
-      snprintf(est, sizeof est, "~%.1f / ~%.1f / ~%.1f KB (" "%s" ")", APIS[i].design_kb[0],
-               APIS[i].design_kb[1], APIS[i].design_kb[2], "recompute mode");
-    char cell[6][24];
-    for (int op = 1; op <= 5; op++) {
-      if (u[op]) snprintf(cell[op], sizeof cell[op], "%zu B", u[op]);
-      else snprintf(cell[op], sizeof cell[op], "negligible");
-    }
-    fprintf(out, "| %s | %s | %s | %s | %s | %s | %s |\n", APIS[i].name, cell[1], cell[2],
-            cell[3], cell[4], cell[5], est);
-  }
-  fprintf(out, "\n");
-
-  fprintf(out, "### Timing\n\n");
-  fprintf(out, "Average over 200 calls on this host, one core. The design favours memory over speed.\n\n");
-  fprintf(out, "| Parameter set | keygen | encaps | decaps |\n| --- | ---: | ---: | ---: |\n");
-  for (int i = 0; i < 3; i++) {
-    const api_t *a = &APIS[i];
-    double t[3];
-    const int iters = 200;
-    double s = now_s();
-    for (int n = 0; n < iters; n++) { job.d[0] = (uint8_t)n; a->keypair(job.ek, job.dk, job.d, job.z); }
-    t[0] = (now_s() - s) / iters;
-    s = now_s();
-    for (int n = 0; n < iters; n++) { job.m[0] = (uint8_t)n; a->encaps(job.ct, job.ss, job.ek, a->ek_len, job.m); }
-    t[1] = (now_s() - s) / iters;
-    s = now_s();
-    for (int n = 0; n < iters; n++) a->decaps(job.ss, job.ct, a->ct_len, job.dk, a->dk_len);
-    t[2] = (now_s() - s) / iters;
-    fprintf(out, "| %s | %.0f µs | %.0f µs | %.0f µs |\n", a->name, t[0] * 1e6, t[1] * 1e6, t[2] * 1e6);
-  }
-  fprintf(out, "\n");
+  fprintf(out, "Stack, RAM, code size and speed are in the KPI report (KPI.md).\n\n");
 
   if (out != stdout) fclose(out);
   sqlite3_close(db);

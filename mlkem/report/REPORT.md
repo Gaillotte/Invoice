@@ -4,8 +4,8 @@
 
 | Item | Value |
 | --- | --- |
-| Generated | 2026-12-12 20:45 UTC |
-| Repository commit | `b52a557` (report generated from the working tree) |
+| Generated | 2026-12-12 21:01 UTC |
+| Repository commit | `3bae868` (report generated from the working tree) |
 | Compiler | cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0 |
 | Flags | `-Os -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Werror` |
 | Host | x86_64, Linux |
@@ -42,7 +42,7 @@ unit tests: 18 passed, 0 failed
 
 ## Mode: recompute
 
-All vectors passed: **10830 of 10830 vectors passed, 0 failed** (4.8 s).
+All vectors passed: **10830 of 10830 vectors passed, 0 failed** (4.1 s).
 
 ### Results by source, parameter set and operation
 
@@ -107,25 +107,7 @@ All vectors passed: **10830 of 10830 vectors passed, 0 failed** (4.8 s).
 
 None.
 
-### Peak stack per operation
-
-Measured by filling the unused stack with a pattern, making the call, and finding the deepest byte it wrote; an empty call (256 bytes) is subtracted, so "negligible" means no deeper than an empty call. Host x86-64 build with the flags above; a 32-bit microcontroller build will differ somewhat.
-
-| Parameter set | keygen | encaps | decaps | check_ek | check_dk | Design estimate (keygen / encaps / decaps) |
-| --- | ---: | ---: | ---: | ---: | ---: | --- |
-| ML-KEM-512 | 903 B | 1575 B | 1655 B | negligible | 263 B | not estimated |
-| ML-KEM-768 | 887 B | 1559 B | 1639 B | negligible | 263 B | ~0.8 / ~1.3 / ~1.5 KB (recompute mode) |
-| ML-KEM-1024 | 887 B | 1559 B | 1639 B | negligible | 263 B | not estimated |
-
-### Timing
-
-Average over 200 calls on this host, one core. The design favours memory over speed.
-
-| Parameter set | keygen | encaps | decaps |
-| --- | ---: | ---: | ---: |
-| ML-KEM-512 | 128 µs | 179 µs | 213 µs |
-| ML-KEM-768 | 207 µs | 291 µs | 347 µs |
-| ML-KEM-1024 | 349 µs | 414 µs | 476 µs |
+Stack, RAM, code size and speed are in the KPI report (KPI.md).
 
 ## Mode: balanced
 
@@ -194,25 +176,7 @@ All vectors passed: **10830 of 10830 vectors passed, 0 failed** (3.7 s).
 
 None.
 
-### Peak stack per operation
-
-Measured by filling the unused stack with a pattern, making the call, and finding the deepest byte it wrote; an empty call (256 bytes) is subtracted, so "negligible" means no deeper than an empty call. Host x86-64 build with the flags above; a 32-bit microcontroller build will differ somewhat.
-
-| Parameter set | keygen | encaps | decaps | check_ek | check_dk | Design estimate (keygen / encaps / decaps) |
-| --- | ---: | ---: | ---: | ---: | ---: | --- |
-| ML-KEM-512 | 951 B | 1879 B | 1959 B | negligible | 263 B | not estimated |
-| ML-KEM-768 | 967 B | 2263 B | 2343 B | negligible | 263 B | ~0.8 / ~1.3 / ~1.5 KB (recompute mode) |
-| ML-KEM-1024 | 967 B | 2647 B | 2727 B | negligible | 263 B | not estimated |
-
-### Timing
-
-Average over 200 calls on this host, one core. The design favours memory over speed.
-
-| Parameter set | keygen | encaps | decaps |
-| --- | ---: | ---: | ---: |
-| ML-KEM-512 | 130 µs | 149 µs | 183 µs |
-| ML-KEM-768 | 219 µs | 247 µs | 302 µs |
-| ML-KEM-1024 | 348 µs | 390 µs | 489 µs |
+Stack, RAM, code size and speed are in the KPI report (KPI.md).
 
 ## Constant-time check
 
@@ -225,34 +189,26 @@ Secret inputs (d, z, m, ŝ and z inside dk) are marked undefined under Valgrind 
 
 The negative control must report the rejection sampling in SampleNTT, which branches on ρ. That it does shows the check can see secret-dependent branches. Valgrind cannot see variable-time instructions; the library has no division on secrets, but Compress uses 64-bit multiplications, which are variable-time on some cores (for example Cortex-M3 long multiplies).
 
-## Static stack frames and code size (recompute build)
+## KPI: stack, RAM, code size, speed
 
-From `-fstack-usage`: each entry point's own frame, excluding callees. The measured peaks above include callees.
+The full KPI report is [`KPI.md`](KPI.md) (machine-readable: [`kpi.json`](kpi.json)), written by `make kpi`. Its summary:
 
-| Function | ML-KEM-512 | ML-KEM-768 | ML-KEM-1024 |
+
+| KPI | keygen | encaps | decaps |
 | --- | ---: | ---: | ---: |
-| `keypair_derand` | 944 B | 944 B | 944 B |
-| `encaps_derand` | 1472 B | 1472 B | 1472 B |
-| `decaps` | 1552 B | 1552 B | 1552 B |
-| `check_ek` | 32 B | 32 B | 32 B |
-| `check_dk` | 256 B | 256 B | 256 B |
+| Worst-case stack, Cortex-M4 | 984 B | 1,640 B | 1,736 B |
+| Peak stack, host x86-64 (measured) | 839 B | 1,543 B | 1,639 B |
+| Static RAM (.data + .bss) | 0 B | 0 B | 0 B |
+| Median time, host | 202 µs | 284 µs | 332 µs |
 
-Code size (`.text`, this host; a Thumb-2 build will be smaller):
+Code size (flash), Cortex-M4 Thumb-2, ML-KEM-768 alone: **6,096 B**.
 
-| Object | Bytes |
-| --- | ---: |
-| `rec/mlkem512.o` | 5495 |
-| `rec/mlkem768.o` | 5185 |
-| `rec/mlkem1024.o` | 5184 |
-| `fips202.o` | 1328 |
-| `arith.o` | 1030 |
+All 6 budgets met. Generated 2026-12-12 21:00 UTC by `make kpi`.
 
 ## Notes and limitations
 
-- **Measurements are from the host.** Stack figures come from an x86-64 build. A 32-bit microcontroller build has smaller frames for pointers and saved registers, but the polynomial buffers (512 B each) and the Keccak state (208 B) dominate and stay the same.
-- **Against the design estimates (ML-KEM-768, recompute mode):**
-  - Key generation is close to its ~0.8 KB estimate.
-  - Encapsulation is about 260 B above its ~1.3 KB estimate, and decapsulation about 140 B above its ~1.5 KB estimate. The difference is the call frames of the nested sampling, hashing and multiplication helpers, which the estimate did not count.
+- **Where the figures come from.** Measured stack and timing come from an x86-64 host. Cortex-M4 stack and code size come from static analysis of a clang Thumb-2 build, which is compiled but not run. There are no Cortex-M cycle counts.
+- **Against the design estimates (ML-KEM-768, Cortex-M4 worst case):** every operation is within the budgets in `kpi_budgets.json`, which are the estimates plus 25%. The extra over the raw estimates is the call frames of the nested sampling, hashing and multiplication helpers, which the estimates did not count.
 - **The API takes input lengths.** `encaps`, `decaps`, `check_ek` and `check_dk` take the length of ek, dk and ct, so that the library performs the FIPS 203 type (length) checks itself. This differs from the fixed-array prototypes in the design document.
 - **Rejections by the test harness.** Wycheproof has 60 invalid vectors whose seed or message has the wrong length. The library takes fixed 32-byte d, z and m, so the harness rejects these and counts them as passed. The run reports them separately.
 - **Draft-era CCTV vectors.** CCTV's unlucky-sampling keys were generated with the FIPS 203 draft key generation, G(d), not the final G(d‖k). The database therefore tests only their encapsulation and decapsulation, which still exercise the rare sampling path through the ρ inside ek.

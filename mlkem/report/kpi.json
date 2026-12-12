@@ -1,0 +1,392 @@
+{
+  "generated": "2026-12-12 21:00 UTC",
+  "host_cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "budgets_ok": true,
+  "checks": [
+    {
+      "what": "stack ML-KEM-768 recompute keygen",
+      "limit": 1024,
+      "value": 984,
+      "source": "Cortex-M4 worst case",
+      "ok": true
+    },
+    {
+      "what": "stack ML-KEM-768 recompute encaps",
+      "limit": 1664,
+      "value": 1640,
+      "source": "Cortex-M4 worst case",
+      "ok": true
+    },
+    {
+      "what": "stack ML-KEM-768 recompute decaps",
+      "limit": 1920,
+      "value": 1736,
+      "source": "Cortex-M4 worst case",
+      "ok": true
+    },
+    {
+      "what": "stack ML-KEM-768 balanced keygen",
+      "limit": 1024,
+      "value": 976,
+      "source": "Cortex-M4 worst case",
+      "ok": true
+    },
+    {
+      "what": "stack ML-KEM-768 balanced encaps",
+      "limit": 2560,
+      "value": 2272,
+      "source": "Cortex-M4 worst case",
+      "ok": true
+    },
+    {
+      "what": "stack ML-KEM-768 balanced decaps",
+      "limit": 2688,
+      "value": 2368,
+      "source": "Cortex-M4 worst case",
+      "ok": true
+    }
+  ],
+  "host": {
+    "cflags": "-Os",
+    "compiler": "13.3.0",
+    "iterations": 2000
+  },
+  "results": [
+    {
+      "mode": "recompute",
+      "ps": "ML-KEM-512",
+      "ops": {
+        "keygen": {
+          "us_min": 93.176,
+          "us_median": 121.203,
+          "us_mean": 126.741,
+          "us_p95": 156.558,
+          "tsc_median": 254426,
+          "host_stack_bytes": 855,
+          "m4_worst_case_stack_bytes": 984,
+          "ram_total_bytes": 3480
+        },
+        "encaps": {
+          "us_min": 168.483,
+          "us_median": 176.448,
+          "us_mean": 188.517,
+          "us_p95": 241.258,
+          "tsc_median": 370340,
+          "host_stack_bytes": 1559,
+          "m4_worst_case_stack_bytes": 1640,
+          "ram_total_bytes": 3272
+        },
+        "decaps": {
+          "us_min": 205.172,
+          "us_median": 212.118,
+          "us_mean": 219.673,
+          "us_p95": 257.755,
+          "tsc_median": 445290,
+          "host_stack_bytes": 1655,
+          "m4_worst_case_stack_bytes": 1744,
+          "ram_total_bytes": 4176
+        },
+        "check_ek": {
+          "us_min": 0.569,
+          "us_median": 0.58,
+          "us_mean": 0.606,
+          "us_p95": 0.603,
+          "tsc_median": 1134,
+          "host_stack_bytes": 0,
+          "m4_worst_case_stack_bytes": 0
+        },
+        "check_dk": {
+          "us_min": 20.483,
+          "us_median": 20.922,
+          "us_mean": 21.495,
+          "us_p95": 24.688,
+          "tsc_median": 43846,
+          "host_stack_bytes": 263,
+          "m4_worst_case_stack_bytes": 416
+        }
+      },
+      "host_text_bytes": 7835,
+      "m4_text_bytes": 6520
+    },
+    {
+      "mode": "recompute",
+      "ps": "ML-KEM-768",
+      "ops": {
+        "keygen": {
+          "us_min": 195.618,
+          "us_median": 202.438,
+          "us_mean": 205.554,
+          "us_p95": 220.493,
+          "tsc_median": 424958,
+          "host_stack_bytes": 839,
+          "m4_worst_case_stack_bytes": 984,
+          "ram_total_bytes": 4632
+        },
+        "encaps": {
+          "us_min": 215.555,
+          "us_median": 283.584,
+          "us_mean": 296.475,
+          "us_p95": 415.257,
+          "tsc_median": 595258,
+          "host_stack_bytes": 1543,
+          "m4_worst_case_stack_bytes": 1640,
+          "ram_total_bytes": 3976
+        },
+        "decaps": {
+          "us_min": 255.714,
+          "us_median": 332.16,
+          "us_mean": 341.786,
+          "us_p95": 476.342,
+          "tsc_median": 697416,
+          "host_stack_bytes": 1639,
+          "m4_worst_case_stack_bytes": 1736,
+          "ram_total_bytes": 5256
+        },
+        "check_ek": {
+          "us_min": 0.822,
+          "us_median": 0.836,
+          "us_mean": 0.879,
+          "us_p95": 0.847,
+          "tsc_median": 1674,
+          "host_stack_bytes": 0,
+          "m4_worst_case_stack_bytes": 0
+        },
+        "check_dk": {
+          "us_min": 30.722,
+          "us_median": 31.204,
+          "us_mean": 32.441,
+          "us_p95": 45.061,
+          "tsc_median": 65442,
+          "host_stack_bytes": 263,
+          "m4_worst_case_stack_bytes": 416
+        }
+      },
+      "host_text_bytes": 7509,
+      "m4_text_bytes": 6096
+    },
+    {
+      "mode": "recompute",
+      "ps": "ML-KEM-1024",
+      "ops": {
+        "keygen": {
+          "us_min": 246.718,
+          "us_median": 320.081,
+          "us_mean": 326.495,
+          "us_p95": 455.541,
+          "tsc_median": 672074,
+          "host_stack_bytes": 839,
+          "m4_worst_case_stack_bytes": 984,
+          "ram_total_bytes": 5784
+        },
+        "encaps": {
+          "us_min": 338.416,
+          "us_median": 433.452,
+          "us_mean": 410.793,
+          "us_p95": 486.686,
+          "tsc_median": 910154,
+          "host_stack_bytes": 1543,
+          "m4_worst_case_stack_bytes": 1640,
+          "ram_total_bytes": 4840
+        },
+        "decaps": {
+          "us_min": 390.343,
+          "us_median": 506.854,
+          "us_mean": 485.639,
+          "us_p95": 613.838,
+          "tsc_median": 1064228,
+          "host_stack_bytes": 1639,
+          "m4_worst_case_stack_bytes": 1744,
+          "ram_total_bytes": 6512
+        },
+        "check_ek": {
+          "us_min": 1.08,
+          "us_median": 1.098,
+          "us_mean": 1.178,
+          "us_p95": 1.215,
+          "tsc_median": 2222,
+          "host_stack_bytes": 0,
+          "m4_worst_case_stack_bytes": 0
+        },
+        "check_dk": {
+          "us_min": 40.815,
+          "us_median": 42.081,
+          "us_mean": 45.766,
+          "us_p95": 59.546,
+          "tsc_median": 88274,
+          "host_stack_bytes": 263,
+          "m4_worst_case_stack_bytes": 416
+        }
+      },
+      "host_text_bytes": 7508,
+      "m4_text_bytes": 6128
+    },
+    {
+      "mode": "balanced",
+      "ps": "ML-KEM-512",
+      "ops": {
+        "keygen": {
+          "us_min": 122.426,
+          "us_median": 132.224,
+          "us_mean": 144.281,
+          "us_p95": 193.466,
+          "tsc_median": 277520,
+          "host_stack_bytes": 887,
+          "m4_worst_case_stack_bytes": 992,
+          "ram_total_bytes": 3488
+        },
+        "encaps": {
+          "us_min": 108.414,
+          "us_median": 138.924,
+          "us_mean": 135.292,
+          "us_p95": 157.886,
+          "tsc_median": 291646,
+          "host_stack_bytes": 1863,
+          "m4_worst_case_stack_bytes": 1888,
+          "ram_total_bytes": 3520
+        },
+        "decaps": {
+          "us_min": 137.453,
+          "us_median": 147.0,
+          "us_mean": 159.351,
+          "us_p95": 194.448,
+          "tsc_median": 308604,
+          "host_stack_bytes": 1959,
+          "m4_worst_case_stack_bytes": 1992,
+          "ram_total_bytes": 4424
+        },
+        "check_ek": {
+          "us_min": 0.448,
+          "us_median": 0.456,
+          "us_mean": 0.476,
+          "us_p95": 0.539,
+          "tsc_median": 894,
+          "host_stack_bytes": 0,
+          "m4_worst_case_stack_bytes": 0
+        },
+        "check_dk": {
+          "us_min": 16.42,
+          "us_median": 16.74,
+          "us_mean": 17.927,
+          "us_p95": 22.611,
+          "tsc_median": 35082,
+          "host_stack_bytes": 263,
+          "m4_worst_case_stack_bytes": 416
+        }
+      },
+      "host_text_bytes": 7870,
+      "m4_text_bytes": 6294
+    },
+    {
+      "mode": "balanced",
+      "ps": "ML-KEM-768",
+      "ops": {
+        "keygen": {
+          "us_min": 160.108,
+          "us_median": 166.663,
+          "us_mean": 178.411,
+          "us_p95": 230.258,
+          "tsc_median": 349866,
+          "host_stack_bytes": 903,
+          "m4_worst_case_stack_bytes": 976,
+          "ram_total_bytes": 4624
+        },
+        "encaps": {
+          "us_min": 184.045,
+          "us_median": 186.664,
+          "us_mean": 193.584,
+          "us_p95": 218.726,
+          "tsc_median": 391918,
+          "host_stack_bytes": 2247,
+          "m4_worst_case_stack_bytes": 2272,
+          "ram_total_bytes": 4608
+        },
+        "decaps": {
+          "us_min": 224.503,
+          "us_median": 240.666,
+          "us_mean": 257.79,
+          "us_p95": 311.385,
+          "tsc_median": 505280,
+          "host_stack_bytes": 2343,
+          "m4_worst_case_stack_bytes": 2368,
+          "ram_total_bytes": 5888
+        },
+        "check_ek": {
+          "us_min": 0.648,
+          "us_median": 0.657,
+          "us_mean": 0.673,
+          "us_p95": 0.663,
+          "tsc_median": 1316,
+          "host_stack_bytes": 0,
+          "m4_worst_case_stack_bytes": 0
+        },
+        "check_dk": {
+          "us_min": 24.653,
+          "us_median": 31.561,
+          "us_mean": 30.527,
+          "us_p95": 36.422,
+          "tsc_median": 66192,
+          "host_stack_bytes": 263,
+          "m4_worst_case_stack_bytes": 416
+        }
+      },
+      "host_text_bytes": 7582,
+      "m4_text_bytes": 5844
+    },
+    {
+      "mode": "balanced",
+      "ps": "ML-KEM-1024",
+      "ops": {
+        "keygen": {
+          "us_min": 258.062,
+          "us_median": 345.882,
+          "us_mean": 348.958,
+          "us_p95": 396.74,
+          "tsc_median": 726118,
+          "host_stack_bytes": 903,
+          "m4_worst_case_stack_bytes": 976,
+          "ram_total_bytes": 5776
+        },
+        "encaps": {
+          "us_min": 359.596,
+          "us_median": 382.846,
+          "us_mean": 403.405,
+          "us_p95": 498.306,
+          "tsc_median": 803764,
+          "host_stack_bytes": 2631,
+          "m4_worst_case_stack_bytes": 2656,
+          "ram_total_bytes": 5856
+        },
+        "decaps": {
+          "us_min": 427.506,
+          "us_median": 447.686,
+          "us_mean": 462.072,
+          "us_p95": 541.73,
+          "tsc_median": 939954,
+          "host_stack_bytes": 2727,
+          "m4_worst_case_stack_bytes": 2752,
+          "ram_total_bytes": 7520
+        },
+        "check_ek": {
+          "us_min": 1.081,
+          "us_median": 1.096,
+          "us_mean": 1.154,
+          "us_p95": 1.134,
+          "tsc_median": 2218,
+          "host_stack_bytes": 0,
+          "m4_worst_case_stack_bytes": 0
+        },
+        "check_dk": {
+          "us_min": 40.366,
+          "us_median": 42.225,
+          "us_mean": 47.186,
+          "us_p95": 62.345,
+          "tsc_median": 88582,
+          "host_stack_bytes": 263,
+          "m4_worst_case_stack_bytes": 416
+        }
+      },
+      "host_text_bytes": 7583,
+      "m4_text_bytes": 5864
+    }
+  ]
+}
