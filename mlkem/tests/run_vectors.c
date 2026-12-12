@@ -21,7 +21,7 @@
 typedef struct { const uint8_t *p; size_t n; } blob_t;
 
 typedef struct {
-  long id;
+  long long id;
   char source[64], ps[16], op[16], kf[16], expected[16], group[96], test[32];
   char reason[160];
   blob_t d, z, seed, m, ek, dk, c, k;
@@ -294,7 +294,7 @@ int main(int argc, char **argv)
       s->failed++;
       failed++;
       if (shown++ < max_fail)
-        sb_printf(&fails, "| %ld | %s | %s | %s | %s | %s/%s | %s | %s |\n", r.id, r.source, r.ps,
+        sb_printf(&fails, "| %lld | %s | %s | %s | %s | %s/%s | %s | %s |\n", r.id, r.source, r.ps,
                 r.op, r.expected, r.group, r.test, r.reason, o.msg);
     }
   }
