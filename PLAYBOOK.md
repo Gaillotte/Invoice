@@ -1,0 +1,642 @@
+# Playbook: from a standard to a tested low-memory embedded C library
+
+This file records every step that took this repository from an empty folder to its current state: a low-memory ML-KEM (FIPS 203) library in C with these parts:
+- a test-vector database;
+- automatic reports;
+- KPI tracking: stack, RAM, code size and speed;
+- builds on Windows and Linux;
+- CI on both;
+- tests on an emulated Cortex-M4;
+- PDF manuals.
+
+The steps are written so the same reasoning can be applied to another algorithm, such as ML-DSA, SLH-DSA, HQC, Falcon, or a classical primitive. Each phase gives:
+- **Goal**: what the phase is for.
+- **Request**: what was asked, so it can be reused as a prompt.
+- **What was done**: the work and the files it produced.
+- **Decisions and why**: the reasoning to keep.
+- **Done when**: the acceptance criteria.
+- **For another algorithm**: what changes.
+
+Chapter 13 is a ready-to-use checklist, and chapter 14 a sequence of prompts.
+
+## Contents
+
+1. [The end state](#1-the-end-state)
+2. [Phase 1: Understand the algorithm](#2-phase-1-understand-the-algorithm)
+3. [Phase 2: Survey the sources (state of play)](#3-phase-2-survey-the-sources-state-of-play)
+4. [Phase 3: Low-memory design document](#4-phase-3-low-memory-design-document)
+5. [Phase 4: Test-vector database](#5-phase-4-test-vector-database)
+6. [Phase 5: Library, vector test application and report](#6-phase-5-library-vector-test-application-and-report)
+7. [Phase 6: KPI report](#7-phase-6-kpi-report)
+8. [Phase 7: Embedded test strategy](#8-phase-7-embedded-test-strategy)
+9. [Phase 8: Portable build (Windows and Linux) and CI](#9-phase-8-portable-build-windows-and-linux-and-ci)
+10. [Phase 9: Cortex-M4 tests under QEMU](#10-phase-9-cortex-m4-tests-under-qemu)
+11. [Phase 10: Manuals](#11-phase-10-manuals)
+12. [Principles and lessons learned](#12-principles-and-lessons-learned)
+13. [Checklist for a new algorithm](#13-checklist-for-a-new-algorithm)
+14. [Prompt sequence](#14-prompt-sequence)
+15. [Appendix: adapting to common algorithms](#15-appendix-adapting-to-common-algorithms)
+
+---
+
+## 1. The end state
+
+| Item | Where | What it gives |
+| --- | --- | --- |
+| State-of-play page | claude.ai artifact (published page) | Sources, status of the standard, implementations, attacks, open questions |
+| Design document | `Low-memory ML-KEM in C for embedded devices.pdf` | How to implement the algorithm with minimum RAM: memory budget, data flows, streaming rules, API, test plan |
+| Test-vector database | `testvectors/` | 10,830 vectors from 4 public sources in one SQLite schema, rebuilt from pinned commits |
+| Library | `mlkem/src`, `mlkem/include` | C99, no heap, no writable globals, two memory modes |
+| Test programs | `mlkem/tests` | Unit tests, vector runner, KPI benchmark, constant-time check |
+| Reports | `mlkem/report` | `REPORT.md` (pass/fail by source and operation), `KPI.md` and `kpi.json` (stack, RAM, code size, speed, budgets) |
+| Portable build | `mlkem/CMakeLists.txt`, `CMakePresets.json`, `tools/*.py` | Same commands on Windows 10/11 and Linux |
+| CI | `.github/workflows/ci.yml` | 6 jobs: Linux gcc and clang, Windows clang and MSVC, QEMU on Linux and Windows |
+| Cortex-M4 firmware | `mlkem/target`, `tools/qemu_runner.py` | Every vector on an emulated Cortex-M4, with measured stack and instruction counts. Ready for a real board |
+| Manuals | `mlkem/docs/*.pdf` | Installation guide, user manual, CI manual, generated from Markdown |
+
+Commit history, one commit or more per phase:
+
+```text
+2e9189c  Add low-memory ML-KEM embedded design document (PDF)
+b52a557  Add ML-KEM test-vector database and build scripts
+3bae868  Add low-memory ML-KEM C library, vector test app and report
+4d8057e  Add KPI report (stack, RAM, code size, performance) to the test suite
+d1864ea  Portable build: CMake presets for Windows and Linux, CI on both
+0e220dc  CMake: default to MinSizeRel; treat vendored sqlite3.h as a system header
+894f1db  run_vectors: keep vector ids 64-bit (MSVC C4244)
+ed5fb90  Add Cortex-M4 test firmware and QEMU test setup
+f41c3d2  Add installation guide, user manual and CI manual (PDF and Markdown)
+```
+
+---
+
+## 2. Phase 1: Understand the algorithm
+
+**Goal.** Share one mental model of the algorithm before any research or code.
+
+**Request.** "ML-KEM"
+
+**What was done.** A plain explanation of:
+- the problem the algorithm solves: post-quantum key encapsulation;
+- its mathematical basis: Module-LWE, the ring Z_q[X]/(X^256+1) with q = 3329;
+- its three operations (KeyGen, Encaps, Decaps), its parameter sets (512/768/1024) and its key and ciphertext sizes;
+- the Fujisaki-Okamoto transform with implicit rejection;
+- where it is used.
+
+**Decisions and why.** Start with the shape of the algorithm, not its proofs. The later phases need the following, so the explanation names them early:
+- the data objects and their sizes;
+- the hash and XOF calls;
+- the operations a caller sees.
+
+**For another algorithm.** Explain:
+- the operations, for example KeyGen, Sign and Verify;
+- every intermediate object, with its size per parameter set;
+- the primitives used (hash, XOF, PRF);
+- any loop whose number of iterations is not fixed, such as rejection sampling in ML-DSA signing or the hypertree in SLH-DSA.
+
+These decide the memory design.
+
+---
+
+## 3. Phase 2: Survey the sources (state of play)
+
+**Goal.** Know the authoritative references before designing anything.
+
+**Requests.**
+- "Can you search and analyse any source of information about ML-KEM"
+- "Yes write it up as a page"
+
+**What was done.** A web search, written up as a published page (claude.ai artifact, "ML-KEM state of play") with seven sections and a source list:
+- **Standard:** FIPS 203, published 13 August 2024; the three parameter sets and their sizes; NIST's choice of ML-KEM-768 as the default; HQC selected as a backup KEM.
+- **Adoption:** browser and server figures (Cloudflare Radar); library support (OpenSSL 3.5, BoringSSL, liboqs, Go, RustCrypto).
+- **Deadlines:** NIST IR 8547 (RSA and ECC deprecated after 2030, disallowed after 2035), NSA CNSA 2.0, FIPS 140-3 validation.
+- **Implementation attacks:**
+  - KyberSlash: secret-dependent division timing, key recovery on a Cortex-M4;
+  - power analysis of patched code on a Cortex-M4;
+  - residual timing leaks in pqm4 builds;
+  - single-trace attacks on key generation.
+- **Cryptanalysis:** updated dual-attack estimates; nothing practical.
+- **Verdict:** adopt as a hybrid, through a vetted library.
+
+**Decisions and why.**
+- **The implementation attacks drove the design.** Every one of them targets the code, and most target microcontrollers. So the design (phase 3) made constant-time a requirement, and the tests (phase 5) added a constant-time check.
+- **Be honest about sources.** The page states that most sources were vendor blogs, preprints and news, and that figures are provisional. Keep that warning on any survey.
+
+**What to do better next time.** The ML-KEM page did not cover three topics that later phases needed. They had to be researched again at the start of those phases:
+- **Test-vector sources:** NIST ACVP-Server, C2SP CCTV and Wycheproof, reference KATs. Phase 4 needs them.
+- **Embedded implementations and benchmarks:** pqm4, mlkem-native, PQClean. Phase 6 compares against them.
+- **Standard versions:** draft and final, and errata. A difference between them later mattered for the CCTV vectors.
+
+Primary sources (the standard, NIST, IETF, national agencies) should come first, with blogs only for context.
+
+**Done when.** The survey answers five questions:
+- What exactly is standardised, and in which version?
+- Which implementations are trusted?
+- Which attacks matter for an implementer?
+- Where are the test vectors?
+- Which embedded figures should the result be compared with?
+
+**For another algorithm.** Use the same structure:
+- standard and errata;
+- profiles and protocols;
+- agency positions;
+- implementations, including those for microcontrollers;
+- side-channel literature;
+- test-vector sources.
+
+Record the version of the standard precisely. For ML-KEM, the draft and the final standard differ in key generation, and this later mattered for the CCTV vectors.
+
+---
+
+## 4. Phase 3: Low-memory design document
+
+**Goal.** Decide how to implement the algorithm with the least RAM before writing code, and write it down so the code can be checked against it.
+
+**Requests.**
+- "Can you explain in a design document how the algorithm has to be implemented in an embedded device with the goal to use as less as possible memory in C language"
+- "Can you generate the design document in pdf"
+- "Commit the pdf"
+
+**What was done.** An 11-page document:
+
+1. **Goals and non-goals, then the memory budget.**
+   - **Goals:** bit-exact FIPS 203 output; lowest peak RAM with a documented worst case; constant time; portable C99 with no heap, no VLAs, no recursion and no mutable globals; 32-bit microcontrollers with 8–64 KB of RAM.
+   - **Non-goals:** maximum speed, hand-written assembly, full protection against physical attackers.
+   - **Budget:** a reference-style layout of ML-KEM-768 needs about 9–13 KB of working RAM; the streamed design needs about 0.8–2 KB. The document lists every object of the naive layout with its size, to show where the RAM goes.
+2. **Eight streaming rules:**
+   - never materialise the matrix: sample each entry when it is used;
+   - accumulate in one polynomial;
+   - keep vectors packed (12-bit) in the caller's buffers;
+   - write outputs as soon as they exist;
+   - add noise straight from the PRF stream;
+   - compare instead of storing (decapsulation re-encryption);
+   - use one Keccak state in sequence;
+   - recompute instead of storing when RAM is the constraint, with a compile-time switch.
+3. **Step-by-step data flows** for KeyGen, Encaps and Decaps under these rules, with the RAM held at each step.
+4. **Arithmetic:** Montgomery and Barrett reduction, NTT, compression, all constant-time.
+5. **API:** the caller owns buffers, keys may sit in flash, there is no heap and no global state, and `_derand` functions take randomness as arguments.
+6. **Stack estimates per operation** (ML-KEM-768: about 0.8 KB, 1.3 KB and 1.5 KB). These became the KPI budgets.
+7. **Side-channel and fault notes**, and options left out: seed-only keys, masking.
+8. **Test plan.**
+
+The PDF is committed at the repository root.
+
+**Decisions and why.**
+- **Design before code.** The streaming rules decide the function signatures and the API, which are hard to change later.
+- **Numbers in the design.** The stack estimates turn into automatic pass/fail budgets in phase 6. Without them, "low memory" cannot be checked.
+- **Two modes from the start** (recompute or balanced). The RAM/speed trade-off is a product decision, so the library offers both and the reports measure both.
+- **Deterministic `_derand` API.** The same code runs the test vectors and production; randomness is the caller's job.
+
+**Done when.**
+- Every intermediate object has a place: on the stack, in a caller buffer, or recomputed.
+- The peak RAM of each operation is estimated.
+
+**For another algorithm.**
+- List every intermediate and find the largest ones. For ML-DSA these are:
+  - the matrix A (k×l polynomials);
+  - the vectors y, w, z and the hint h;
+  - the signing loop, which restarts until the rejection checks pass.
+- For each large object, decide whether to stream it, recompute it or keep it packed.
+- Watch three things:
+  - loops with an unbounded number of iterations, where you must recompute without storing;
+  - hashes that must absorb data in a different order than it is produced, where you need two passes or a different data flow;
+  - outputs that are only valid after a final check, such as an ML-DSA signature after rejection, which may need a second pass or an output buffer.
+- Write down the target stack budget per operation.
+
+---
+
+## 5. Phase 4: Test-vector database
+
+**Goal.** Get every public test vector into one queryable place, independent of any implementation, and reproducible.
+
+**Request.** "Can you collect all the available test vectors for the algorithm and build a database with them"
+
+**What was done.** `testvectors/`:
+- `fetch_sources.sh`: sparse, shallow git checkouts of four sources **pinned to exact commits**:
+  - NIST ACVP-Server (`gen-val/json-files/ML-KEM*`);
+  - C2SP CCTV (`ML-KEM/`);
+  - C2SP Wycheproof (`testvectors_v1/mlkem_*`);
+  - post-quantum-cryptography KAT (`MLKEM/`).
+- `build_db.py`: Python standard library only. It parses each format into one schema and **checks every byte length**, failing on any mismatch. It records each source file with its SHA-256.
+- Schema:
+  - `sources` and `files`;
+  - `vectors`, with these columns:
+    - context: parameter set, operation, key format, expected result (valid, invalid or acceptable);
+    - source references: group, test, reason, flags;
+    - byte fields stored as BLOBs: d, z, seed, m, ek, dk, c, k;
+    - `extra` JSON;
+    - `fingerprint`;
+  - views `vectors_hex` and `summary`;
+  - `intermediate_values`, `accumulated_hashes` and `build_info`.
+- `mlkem_vectors.sqlite.xz` is committed: 49 MB uncompressed, compressed with xz.
+- Result: 10,830 vectors.
+  - Operations: `full` chains, `keygen`, `encaps`, `decaps`, `ek_check` and `dk_check`.
+  - Results: valid and invalid cases.
+
+**Decisions and why.**
+- **SQLite.** One file, readable from C, Python and any language, and queryable for reports by source, parameter set and operation.
+- **Pinned commits and file hashes.** Anyone can rebuild the same database, and an upstream change cannot alter the results silently.
+- **Normalise operations.** Every source maps onto the same operations, so one runner checks them all.
+- **Keep the source's meaning.** `reason` and `flags` let a failure be explained using the source's own words.
+- **Check the provenance of the data.** CCTV's intermediate values and "unlucky" keys were generated with the *draft* key generation. Checking ρ against SHA3-512 proved it, so those vectors were loaded only for the steps that did not change. Always check which version of the standard a source follows.
+
+**Done when.** The database rebuilds from scratch with two commands, its counts match the sources, and every field has the expected length.
+
+**For another algorithm.**
+- **Sources:**
+  - ACVP-Server JSON (NIST has files for ML-DSA, SLH-DSA, AES, SHA-3 and others);
+  - Wycheproof;
+  - C2SP CCTV, where it covers the algorithm;
+  - the KAT files of the reference submission;
+  - the RFC or standard appendices.
+- **Schema:** the same, with byte fields renamed. For signatures, for example: seed, pk, sk, msg, ctx, sig, rnd.
+- **Operations:** for signatures, something like `keygen`, `sign` (deterministic and hedged), `verify` (valid and invalid), and pre-hash variants.
+
+---
+
+## 6. Phase 5: Library, vector test application and report
+
+**Goal.** Implement the design, prove it against every vector, and produce a report automatically.
+
+**Request.** "Can you implement the algorithm as a library following the proposed design with minimum RAM usage, then on top of the library develop a test app which run all the test vector from the database and generate a report accordingly"
+
+**What was done.**
+- **Library.** Three source files:
+  - `fips202.c`: compact Keccak-f[1600], SHA3-256 and -512, SHAKE128 and 256, with bytes read straight from the state;
+  - `arith.c`: Montgomery and Barrett reduction, NTT, compression, packing;
+  - `mlkem.c`: streamed key generation, encapsulation, decapsulation and input checks.
+- **Configuration.** One source compiled per parameter set with `-DMLKEM_K=2|3|4`, which gives the prefixes `mlkem512_` and so on. `-DMLKEM_RECOMPUTE_R=0|1` selects the memory mode.
+- **Unit tests** (`tests/unit_tests.c`): hash known answers, exhaustive compression and decompression for every input, NTT round trip.
+- **Vector runner** (`tests/run_vectors.c`):
+  - reads the database with SQLite;
+  - evaluates each operation with explicit rules, for example "invalid encaps must return an error" and "decaps of a wrong ciphertext must give the implicit-rejection key";
+  - writes a Markdown table by source × parameter set × operation × result;
+  - lists failures with their source reason;
+  - exits non-zero on any failure.
+- **Constant-time check** (`tests/ct_check.c`):
+  - Valgrind memcheck with secrets marked as uninitialised, so any branch or memory index that depends on them is reported;
+  - a **negative control** (`ct_sanity`): a deliberately leaky program that must be caught.
+- **Report** (`report/REPORT.md`), with an overall PASS or FAIL:
+  - unit tests;
+  - both memory modes;
+  - the constant-time check.
+- Result: 10,830/10,830 in both modes.
+
+**Decisions and why.**
+- **Explicit pass rules for each operation and expected result.** "Acceptable" and invalid vectors are the ones that catch real bugs. Each needs a written rule, not a byte comparison.
+- **Negative controls everywhere.** A test that cannot fail proves nothing. This runs through the whole project:
+  - `ct_sanity` must be reported as leaky;
+  - later, a deliberately broken hash must make the QEMU runner fail.
+- **Run all modes.** Both memory modes run the full database, because the two code paths differ.
+- **Generated reports, never handwritten.** The report is a build output and can be regenerated at any time.
+
+**Done when.**
+- Every vector passes in every mode.
+- The constant-time check is clean, and its negative control is caught.
+- The report says PASS.
+
+**For another algorithm.**
+- Keep the same structure: primitive library, unit tests for exhaustive or edge cases, runner with per-operation rules, constant-time check with a negative control.
+- Extra rules for signatures:
+  - deterministic signing must match byte for byte;
+  - hedged signing can only be checked by verifying the result, unless the vector gives `rnd`;
+  - verify must reject every invalid vector.
+
+---
+
+## 7. Phase 6: KPI report
+
+**Goal.** Measure the properties the design promised, and make them fail the build when they regress.
+
+**Request.** "When executing the test suite can you generate a report on the KPI of the algorithm (stack / RAM / code size / performances)"
+
+**What was done.**
+- **Benchmark** (`tests/kpi_bench.c`): every operation, parameter set and mode.
+  - **Stack**: paint the stack with a pattern, call the function, find the deepest byte changed, then subtract an empty call.
+  - **Time**: median of N calls, plus cycle counts where available.
+- **Report script** (`tools/kpi_report.py`). It builds the library for Cortex-M4 with clang (`--target=thumbv7em-none-eabi -mcpu=cortex-m4`), then:
+  - **Worst-case stack:** reads `-fstack-usage` frames and the call graph from `llvm-objdump -dr`, and sums frames along the deepest path, with tail calls and libc calls counted;
+  - **Code size:** reads section sizes with `llvm-objdump -h` and per-function sizes with `-t`;
+  - **Static RAM:** sums `.data` and `.bss`, which come to 0;
+  - writes `report/KPI.md`: scorecard, budgets, stack, RAM, code size, performance, method;
+  - writes `report/kpi.json` for tracking over time.
+- **Budgets** (`kpi_budgets.json`): the design's stack estimates plus 25%. The `kpi_budgets` test fails when any budget is exceeded.
+
+**Decisions and why.**
+- **Measured and static figures together.**
+  - The measured figure shows what really happened.
+  - The static call-graph figure is an upper bound that does not depend on the test inputs.
+  - The measured value must always be at or below the static one, which checks both.
+- **Cross-compile for the real target.** Host stack and size figures do not represent a microcontroller.
+- **Budgets in a file, checked by a test.** Memory regressions fail CI like a wrong result does.
+- **The test writes into the build folder, not into `report/`.** Running tests never changes tracked files; only the explicit `kpi` and `report` targets refresh `report/`.
+
+**Done when.** `KPI.md` shows every figure for every mode and parameter set, and the budget test passes.
+
+**For another algorithm.** Keep the same KPIs. Add any figure specific to the algorithm, for example:
+- for ML-DSA: signing iterations (rejection rate), and time per attempt versus total;
+- for SLH-DSA: hash calls per signature.
+
+Set budgets from the design document.
+
+---
+
+## 8. Phase 7: Embedded test strategy
+
+**Goal.** Choose how to run the same tests on a microcontroller.
+
+**Request.** "Can you propose a way to test this in an environment for an embedded device also?"
+
+**What was proposed** (and later built in phase 9):
+- **Levels:**
+  - host;
+  - an emulator (QEMU Cortex-M4 `mps2-an386`; also Renode, or Unicorn-based tools for cycle estimates);
+  - a real board (an STM32 with a DWT cycle counter, as in pqm4).
+- **Design:**
+  - firmware **without test data**: a small request loop where the host sends operations and inputs, and the firmware answers with results, stack and ticks;
+  - the same host runner for the emulator and the board;
+  - stack painting on the target;
+  - code size from the linker map.
+
+**Decisions and why.**
+- **Keep the database on the host.** It is 49 MB, which does not fit on a microcontroller. A protocol keeps the firmware small and the test suite identical.
+- **Emulator first.** It is free, runs in CI and is deterministic. A board is then only a different link: serial instead of emulated.
+- **Instruction counts, not cycles.** QEMU counts instructions. Say so clearly, and keep cycle counts for the board.
+
+**For another algorithm.** No change.
+
+---
+
+## 9. Phase 8: Portable build (Windows and Linux) and CI
+
+**Goal.** Rebuild and test everything on a Windows 10 PC as well as in the cloud, with one build description.
+
+**Requests.**
+- "In fact I want to be able to rebuild everything on my pc which is under windows 10 can you propose a way to keep it working on the cloud but also under windows?"
+- "Go"
+
+**What was done.**
+- **CMake with presets** (`CMakePresets.json`, version 3, CMake 3.21 or later, Ninja):
+  - presets `linux-gcc`, `linux-clang`, `windows-clang`, `windows-msvc`;
+  - build type `MinSizeRel` by default;
+  - per-target warning flags with `-Werror`.
+- **Python only for scripts:**
+  - `unpack_db.py` uses `lzma`, so no `xz` is needed;
+  - `make_report.py` replaced a shell script;
+  - `kpi_report.py` reads a manifest that CMake writes, so no paths are hard-coded.
+- **SQLite vendored** (`third_party/sqlite`, the official 3.52.0 amalgamation, with its SHA-256 recorded):
+  - included as a **SYSTEM** header so its warnings are ignored;
+  - optional system SQLite via `MLKEM_SYSTEM_SQLITE`.
+- **Platform layer** (`tests/platform.c`):
+  - clock, tick counter and stack meter for Windows (CreateThread with a fixed stack, QueryPerformanceCounter, `__rdtsc`) and for POSIX;
+  - `open_memstream` replaced by a small string buffer.
+- **`tools/setup-windows.ps1`:** installs Git, VS Build Tools, LLVM, CMake, Ninja and Python with winget.
+- **`.gitattributes`:** LF everywhere, so outputs are byte-identical across systems.
+- **CI** (`.github/workflows/ci.yml`):
+  - Linux gcc and clang, with Valgrind;
+  - Windows clang and MSVC;
+  - reports uploaded as artifacts;
+  - `fail-fast: false`.
+- **Makefile:** kept as a thin wrapper for Linux habits.
+
+**Decisions and why.**
+- **One build description.** Two builds, such as a Makefile and a Visual Studio project, drift apart. CMake presets give identical commands on every system.
+- **No shell, no Unix tools.** Python is installed everywhere and behaves the same.
+- **Vendor small C dependencies.** Nothing to install, and the same version everywhere.
+- **Four compilers in CI.** Each one found real problems:
+
+| Compiler | Problem it found |
+| --- | --- |
+| MSVC | `/RTC1` is incompatible with `/O1` in the Debug default, hence `MinSizeRel` by default |
+| MSVC | C4244 on a 64-bit id stored in a `long`, which is 32 bits on Windows |
+| clang on Windows | `__int64` extension warnings in `sqlite3.h`, hence the SYSTEM include |
+| clang (Valgrind check) | A **secret-dependent branch**: clang compiled the message-bit expansion into `bt`/`jae` (the "Clangover" pattern), which gcc did not. Fixed with a value barrier (`ct_barrier_u8`), checked on x86 and Thumb |
+
+- **Constant-time check at the shipped optimisation (`-Os`) with both compilers.** The clang finding shows why.
+
+**Done when.**
+- The same three commands (`cmake --preset`, `cmake --build --preset`, `ctest --preset`) pass on Windows and Linux.
+- CI is green on every job, with no warnings in the logs.
+
+**For another algorithm.** Copy the build files and rename the targets. Keep:
+- MinSizeRel by default;
+- the SYSTEM include for vendored code;
+- the 64-bit-safe integer types;
+- the constant-time job on both gcc and clang.
+
+---
+
+## 10. Phase 9: Cortex-M4 tests under QEMU
+
+**Goal.** Run every vector on an emulated Cortex-M4 and measure the real on-target stack and work, locally and in CI.
+
+**Request.** "Now build the QEMU Cortex-M4 test setup"
+
+**What was done.**
+- **Toolchain and preset:** `cmake/arm-none-eabi.cmake` toolchain file and the `m4-qemu` preset, using arm-none-eabi-gcc and newlib-nano.
+- **Firmware** (`mlkem/target`):
+  - startup code, linker script for `mps2-an386` (4 MB code at 0, 4 MB RAM at 0x20000000, 64 KB stack);
+  - board support: CMSDK UART0, SysTick, and exit through semihosting;
+  - request loop `fw_main.c`:
+    - protocol `'M''K' op ps nfields {len, bytes}` → `'R''S' status stack ticks nfields {...}`;
+    - kept values (ek, dk, ct) so operations can chain without sending keys back;
+    - long outputs returned as SHA3-256 hashes;
+    - stack painting around each call.
+- **Two links:**
+
+| Link | How it works | Speed | Used for |
+| --- | --- | --- | --- |
+| Batch | Requests preloaded into PSRAM with `-device loader`; answers through `-serial file:`; parallel QEMU processes | All 10,830 vectors in about 20 s per mode | Full runs |
+| UART | Interactive over TCP, exactly like a board | About 17 KB/s, the speed of QEMU's UART model | Smoke test on every 100th vector |
+
+- **Timing:** `-icount shift=0`, so ticks are proportional to instructions. The runner calibrates them with a loop of known length.
+- **Runner** (`tools/qemu_runner.py`):
+  - turns each vector into requests with the same rules as `run_vectors.c`;
+  - writes `qemu_<mode>.md` and `.json`;
+  - reads code size from the linker map;
+  - `--serial COM5` drives a real board.
+- **CTest:** `qemu_recompute`, `qemu_balanced`, `qemu_*_uart`.
+- **CI:** a QEMU job on Ubuntu and on Windows.
+- **Reports:** the KPI report and `REPORT.md` include the measured Cortex-M4 figures.
+- **Negative control:** a deliberately broken hash made 75 of 109 vectors fail, and the runner exited with an error.
+
+**Results.**
+- 10,830/10,830 in both modes.
+- Measured stack at or below the static bound everywhere: ML-KEM-768 recompute 936, 1,584 and 1,688 B, against 984, 1,640 and 1,736 B.
+- Instruction counts and linked flash: 4.9 KB for ML-KEM-768.
+
+**Decisions and why.**
+- **Batch link for speed, UART link for realism.** The UART link alone would take hours.
+- **The semihosting console was abandoned.** Its chardev deadlocked QEMU 8.2's main loop. Preloading memory with `-device loader` is simpler and faster.
+- **The same runner for QEMU and the board.** Moving to hardware means writing a UART driver and switching on the DWT cycle counter, nothing more.
+
+**Done when.**
+- `ctest --preset m4-qemu` passes on Linux and Windows.
+- The KPI report shows the measured figures next to the static ones.
+
+**For another algorithm.**
+- Keep the firmware and runner as they are.
+- Change the operation codes and fields in `fw_main.c`, and the `plan()` function in the runner.
+- Size `FIELD_CAP` for the largest input. Signatures can be large, for example SLH-DSA signatures of 7–50 KB, so check the memory map.
+
+---
+
+## 11. Phase 10: Manuals
+
+**Goal.** Let someone else install, use and maintain the project without the conversation history.
+
+**Request.** "Can you generate installation guide and user manual in pdf format and also a manual on how the CI works"
+
+**What was done.**
+- `mlkem/docs/`: Markdown sources plus PDFs:
+  - `install-guide`: requirements, Windows and Linux installation, first run, troubleshooting;
+  - `user-manual`: API, example (compiled and run before publishing), building for a microcontroller, tests, reports, QEMU, real board, database, limits;
+  - `ci-manual`: jobs, steps, failure causes, artifacts, reading and reproducing results, maintenance.
+- `tools/make_docs.py` renders them with reportlab: cover, contents with PDF bookmarks, tables, code blocks.
+
+**Decisions and why.**
+- **Markdown is the source; PDFs are generated.** Text changes show up in diffs, and the PDFs are rebuilt with one command.
+- **Every figure comes from a real run** (KPI report, CI job timings), and the code example was compiled and run before publishing.
+
+**For another algorithm.** Reuse `make_docs.py` as it is, and rewrite the three Markdown files.
+
+---
+
+## 12. Principles and lessons learned
+
+### 12.1 Principles
+
+| Principle | How it was applied |
+| --- | --- |
+| Design with numbers before code | Stack estimates in the design became budgets checked by a test |
+| Pin and hash every input | Vector sources pinned to commits, file SHA-256s recorded, SQLite amalgamation hashed |
+| One database, many runners | Host runner, QEMU runner and board runner read the same SQLite file with the same rules |
+| Every test has a negative control | `ct_sanity` must leak; a broken hash must make the QEMU run fail |
+| Reports are build outputs | `REPORT.md`, `KPI.md` and `kpi.json` are regenerated by targets, never edited by hand |
+| Tests never change tracked files | `ctest` writes only into `build/` |
+| Measure and bound | Measured stack is checked against the static call-graph bound |
+| Test what ships | `-Os` (MinSizeRel) everywhere, constant-time check on the shipped code with two compilers |
+| One build, every platform | CMake presets plus Python; same commands on Windows, Linux and CI |
+| Small commits per phase | Each phase is reviewable and can be reverted alone |
+
+### 12.2 Pitfalls met
+
+| Pitfall | Symptom | Fix |
+| --- | --- | --- |
+| Draft and final standard mixed in a vector source | CCTV key-generation intermediates did not match | Check ρ = G(d) vs G(d‖k); load only the steps that did not change |
+| Compiler adds a secret-dependent branch | Valgrind check failed under clang only | Value barrier on the secret bit; check both compilers at `-Os` |
+| MSVC Debug flags | `/RTC1` vs `/O1` error | Default build type MinSizeRel |
+| `long` is 32 bits on Windows | C4244, truncated ids | `long long` and `%lld` |
+| Vendored header warnings | `-Werror` failure on clang/Windows | SYSTEM include |
+| POSIX-only functions | `open_memstream` missing on Windows and in strict C99 | Own string buffer |
+| QEMU UART too slow for 10k vectors | About 17 KB/s whatever the options | Batch preload with `-device loader`, parallel processes |
+| QEMU semihosting console deadlock | QEMU 8.2 main loop hung | Abandoned in favour of memory preload |
+| Bytecode cache committed | `__pycache__` in git | `.gitignore` |
+| Tool paths on Windows CI | Chocolatey does not add QEMU and arm-gcc to PATH | Append to `GITHUB_PATH` explicitly |
+
+---
+
+## 13. Checklist for a new algorithm
+
+Copy this list into an issue and tick it off.
+
+**Understand and research**
+- [ ] Operations, parameter sets, object sizes, primitives, variable-length loops listed
+- [ ] Standard version and errata pinned; agency and IETF profiles noted
+- [ ] Reference, optimised and microcontroller implementations listed (with benchmarks)
+- [ ] Known side-channel and implementation attacks listed
+- [ ] Test-vector sources listed
+- [ ] State-of-play page published
+
+**Design**
+- [ ] Naive memory budget per operation
+- [ ] Each large object streamed, recomputed or packed, with justification
+- [ ] Data flow per operation with RAM at each step
+- [ ] API: caller-owned buffers, `_derand` style, no heap, no globals, keys in flash allowed
+- [ ] Stack target per operation (becomes the budget)
+- [ ] Constant-time requirements and left-out countermeasures
+- [ ] Design PDF committed
+
+**Vectors**
+- [ ] Fetch script with pinned commits and sparse checkouts
+- [ ] Build script: one schema, length checks, file hashes, source reasons kept
+- [ ] Provenance check: every source follows the final standard (or is restricted)
+- [ ] Compressed database committed; README with counts
+
+**Library and tests**
+- [ ] Primitives with known-answer unit tests and exhaustive tests where feasible
+- [ ] Library following the design; memory modes behind compile-time switches
+- [ ] Runner with explicit rules per operation and expected result; Markdown report; non-zero exit on failure
+- [ ] Valgrind constant-time check plus leaky negative control
+- [ ] All vectors pass in all modes
+
+**KPIs**
+- [ ] Stack measured (paint) and bounded (call graph on the target build)
+- [ ] Code size and static RAM on the target build
+- [ ] Time (host median; target instructions or cycles)
+- [ ] Budgets file and budget test
+- [ ] `KPI.md` and `kpi.json`
+
+**Portability and CI**
+- [ ] CMake presets for each platform; MinSizeRel; `-Werror`
+- [ ] Python-only tools; vendored C dependencies as SYSTEM includes
+- [ ] Platform layer for timing and stack on Windows and POSIX
+- [ ] Windows setup script; `.gitattributes` with LF
+- [ ] CI: Linux gcc and clang (with Valgrind), Windows clang and MSVC, artifacts, `fail-fast: false`
+
+**Embedded**
+- [ ] Firmware request loop, kept values, hashed long outputs, stack painting
+- [ ] Batch link (memory preload) and UART link
+- [ ] Runner shared between QEMU and board; code size from the linker map
+- [ ] Broken-implementation negative control
+- [ ] QEMU job in CI on Linux and Windows
+- [ ] Real-board porting notes (UART, DWT, memory map)
+
+**Documentation**
+- [ ] Installation guide, user manual, CI manual (Markdown sources, generated PDFs)
+- [ ] Example code compiled and run
+- [ ] This playbook updated with what was different
+
+---
+
+## 14. Prompt sequence
+
+The requests below reproduce this project for another algorithm. Replace `<ALG>` with its name, and `<STANDARD>` with its standard. Run them in order and check each phase's "Done when" before the next.
+
+1. `Explain <ALG>: operations, parameter sets, object sizes, primitives, and any loops whose length is not fixed.`
+2. `Search and analyse every source of information about <ALG> (<STANDARD>, errata, NIST/IETF/agency guidance, implementations including microcontroller ones, side-channel results, test-vector sources) and write it up as a page.`
+3. `Write a design document explaining how <ALG> must be implemented in C on an embedded device using as little memory as possible: naive memory budget, streaming rules, data flow per operation with RAM at each step, API, stack targets, constant-time requirements, test plan. Generate it as a PDF and commit it.`
+4. `Collect all available test vectors for <ALG> and build a SQLite database with them: pinned sources, one schema, length checks, file hashes, and a provenance check against the final standard.`
+5. `Implement <ALG> as a library following the design with minimum RAM (compile-time memory modes if the design has them), with unit tests, a test app that runs every vector from the database with explicit pass rules per operation and writes a report, and a Valgrind constant-time check with a negative control.`
+6. `When running the test suite, generate a KPI report (stack measured and worst case on Cortex-M4, static RAM, code size, performance), with budgets from the design checked by a test.`
+7. `Make everything build and test on Windows 10 and Linux with the same commands (CMake presets, Python scripts, vendored dependencies, platform layer, Windows setup script) and add GitHub Actions CI for Linux gcc/clang and Windows clang/MSVC.`
+8. `Build a Cortex-M4 test setup under QEMU: firmware with a request/response protocol, a batch link and a UART link, a runner shared with real boards, measured stack and instruction counts in the reports, and a QEMU job in CI on Linux and Windows.`
+9. `Generate an installation guide, a user manual and a CI manual as PDFs, from Markdown sources.`
+10. `Update the playbook with what was different for <ALG>.`
+
+---
+
+## 15. Appendix: adapting to common algorithms
+
+Starting points to check in phase 2. They are not conclusions.
+
+| Algorithm | Operations to test | Main memory issue | Vector sources to look for |
+| --- | --- | --- | --- |
+| ML-DSA (FIPS 204) | keygen, sign (deterministic and hedged, with context and pre-hash), verify | Matrix A (k×l), vectors y, w, z, hint; signing restarts on rejection, so recompute y from the seed and counter instead of storing it; the signature is only final after all checks pass | ACVP-Server ML-DSA JSON, Wycheproof, reference KATs |
+| SLH-DSA (FIPS 205) | keygen, sign, verify (each parameter set, pure and pre-hash) | Small state but very large signatures (7–50 KB): stream the signature out and verify while reading it; many hash calls, so speed dominates | ACVP-Server SLH-DSA JSON, reference KATs |
+| HQC, Classic McEliece | keygen, encaps, decaps | McEliece public keys of 0.26–1.3 MB need streaming from flash; HQC needs large polynomial multiplications in limited RAM | Submission KATs, NIST round packages |
+| Falcon (FN-DSA, when standardised) | keygen, sign, verify | Floating-point or emulated FFT; keygen is very heavy for a microcontroller (sign/verify only on device is common) | Submission KATs, draft standard vectors |
+| AES-GCM, ChaCha20-Poly1305 | encrypt, decrypt (valid and tag failure) | Streaming AAD and plaintext; constant-time AES without tables | ACVP-Server, Wycheproof, NIST CAVP |
+| SHA-3, SHAKE | hash, XOF of every length | One Keccak state; incremental API | ACVP-Server, NIST CAVP, CCTV |
+
+The parts that change per algorithm are:
+- the design document;
+- the database schema's byte fields and operation names;
+- the library;
+- the runner's pass rules and the firmware's operation table.
+
+Everything else is copied as it is:
+- build, CI and platform layer;
+- KPI method, budgets and reports;
+- QEMU setup and board path;
+- manual generator.
