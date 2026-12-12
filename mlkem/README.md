@@ -4,6 +4,16 @@ A FIPS 203 ML-KEM library written for small embedded devices, following the desi
 
 All 10,830 vectors in `../testvectors` pass in both memory modes, and the constant-time check reports nothing. See [`report/REPORT.md`](report/REPORT.md).
 
+## Documentation
+
+| Manual | Contents |
+| --- | --- |
+| [`docs/install-guide.pdf`](docs/install-guide.pdf) | Installing the tools on Windows 10/11 and Linux, first build and test, troubleshooting |
+| [`docs/user-manual.pdf`](docs/user-manual.pdf) | Using the API, compiling for a microcontroller, build options, tests, reports, QEMU, real boards |
+| [`docs/ci-manual.pdf`](docs/ci-manual.pdf) | How the GitHub Actions pipeline works, reading its results, reproducing and maintaining it |
+
+The PDFs are generated from the Markdown files next to them with `python tools/make_docs.py` (needs `pip install reportlab`).
+
 ## Memory
 
 Stack for ML-KEM-768, including every callee. Cortex-M4 figures are worst cases from the call graph of a clang Thumb-2 build; host figures are measured on x86-64 with `-Os`:
@@ -132,6 +142,8 @@ For an embedded target, compile `src/fips202.c`, `src/arith.c` and `src/mlkem.c`
 | `target/` | Cortex-M4 test firmware: startup, linker script, board support, request loop |
 | `tools/qemu_runner.py` | Runs the database on the firmware under QEMU or on a board; on-target KPIs |
 | `cmake/arm-none-eabi.cmake` | Toolchain file for the `m4-qemu` preset |
+| `docs/` | Installation guide, user manual and CI manual (Markdown sources and PDFs) |
+| `tools/make_docs.py` | Renders `docs/*.md` to PDF |
 
 ## Limits
 
