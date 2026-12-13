@@ -41,7 +41,7 @@ The build works the same way everywhere, because it uses only portable tools:
 ## 2.2 Disk space and time
 
 - About 2 GB on Windows for the Visual Studio Build Tools and LLVM, and 300 MB on Linux.
-- About 250 MB per build folder, mostly the unpacked vector databases (49 MB for ML-KEM, 45 MB for ML-DSA) and test programs.
+- About 110 MB per build folder, mostly the unpacked vector databases (49 MB for ML-KEM, 45 MB for ML-DSA) and test programs.
 - A full build takes about one to two minutes. The full test run takes about two minutes on the host (add 6 minutes with `-DPQC_MLDSA_ACCUMULATED=10000`) and about 6 minutes under QEMU, most of it the ML-DSA vectors.
 
 # 3. Get the source code
