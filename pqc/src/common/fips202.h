@@ -14,11 +14,8 @@
 #define DS_SHA3  0x06
 #define DS_SHAKE 0x1F
 
-typedef struct {
-  uint64_t s[25];
-  uint8_t pos;   /* next byte position inside the rate */
-  uint8_t rate;  /* rate in bytes */
-} keccak_t;
+#include "pqc_keccak.h"
+typedef pqc_keccak_t keccak_t;
 
 void pqc_keccak_f1600(uint64_t s[25]);
 void pqc_keccak_init(keccak_t *k, unsigned rate);
