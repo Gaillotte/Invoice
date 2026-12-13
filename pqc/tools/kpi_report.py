@@ -1,0 +1,613 @@
+#!/usr/bin/env python3
+"""Build the KPI report (stack, RAM, code size, performance) for the ML-KEM library.
+
+Run by CMake (`kpi` target and the `kpi_budgets` test). Reads the manifest
+CMake writes (build/kpi_inputs.json), then:
+  1. runs kpi_bench in every build mode (host stack and timing),
+  2. cross-compiles the library for Cortex-M4 with clang, if available,
+  3. measures code size with llvm-objdump (ELF and COFF, so Linux and Windows),
+  4. computes the Cortex-M4 worst-case stack from the call graph,
+  5. writes KPI.md and kpi.json, and exits 1 if a budget is exceeded.
+Standard library only.
+"""
+import argparse, datetime, json, os, platform, re, shutil, subprocess, sys
+
+PS = ["ML-KEM-512", "ML-KEM-768", "ML-KEM-1024"]
+PSNUM = {"ML-KEM-512": "512", "ML-KEM-768": "768", "ML-KEM-1024": "1024"}
+K = {"ML-KEM-512": 2, "ML-KEM-768": 3, "ML-KEM-1024": 4}
+SIZES = {"ML-KEM-512": (800, 1632, 768), "ML-KEM-768": (1184, 2400, 1088),
+         "ML-KEM-1024": (1568, 3168, 1568)}  # ek, dk, ct
+OPS = ["keygen", "encaps", "decaps", "check_ek", "check_dk"]
+MODES = ["recompute", "balanced", "secure"]
+TAG = {"recompute": "rec", "balanced": "bal", "secure": "sec"}
+MODE_DEFS = {"recompute": ["-DMLKEM_RECOMPUTE_R=1"], "balanced": ["-DMLKEM_RECOMPUTE_R=0"],
+             "secure": ["-DMLKEM_RECOMPUTE_R=1", "-DMLKEM_SECURE=1"]}
+ENTRY = {"keygen": "keypair_derand", "encaps": "encaps_derand", "decaps": "decaps",
+         "check_ek": "check_ek", "check_dk": "check_dk"}
+EXTERNAL_FRAME = 32  # assumed frame for libc calls (memcpy, memset, memcmp)
+
+
+def tool(*names):
+    for n in names:
+        p = shutil.which(n)
+        if p:
+            return p
+    return None
+
+
+def run(*cmd):
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", check=True).stdout
+
+
+FLASH_PREFIXES = (".text", ".rodata", ".rdata", ".ARM.exidx", ".ARM.extab", ".eh_frame",
+                  ".pdata", ".xdata")
+SECTION = re.compile(r"^\s*\d+\s+(\S+)\s+([0-9a-fA-F]{8,16})\s")
+
+
+def obj_size(objdump, path):
+    """(flash, data, bss) of an object from its section headers. Flash is code
+    plus read-only data (constant tables, unwind tables); works for ELF and COFF."""
+    flash = data = bss = 0
+    for line in run(objdump, "-h", path).splitlines():
+        m = SECTION.match(line)
+        if not m:
+            continue
+        name, size = m.group(1), int(m.group(2), 16)
+        if name.startswith(FLASH_PREFIXES):
+            flash += size
+        elif name.startswith(".data") or name.startswith(".sdata"):
+            data += size
+        elif name.startswith(".bss") or name.startswith(".sbss"):
+            bss += size
+    return flash, data, bss
+
+
+def func_sizes(objdump, path):
+    out = []
+    for line in run(objdump, "-t", path).splitlines():
+        m = re.search(r"\sF\s+\S+\s+([0-9a-fA-F]+)\s+(\S+)$", line)
+        if m and int(m.group(1), 16):
+            out.append((m.group(2), int(m.group(1), 16)))
+    return sorted(out, key=lambda x: -x[1])
+
+
+# ----------------------------------------------------------- Cortex-M4 build
+ARM_TARGET = ["--target=thumbv7em-none-eabi", "-mcpu=cortex-m4", "-mthumb"]
+ARM_FLAGS = ["-Os", "-std=c99", "-ffreestanding", "-fno-common", "-ffunction-sections",
+             "-Wall", "-Wextra", "-Werror", "-fstack-usage"]
+
+
+def build_m4(clang, src_dir, out_dir):
+    """Compile the library for Cortex-M4 into out_dir. Returns False (and says
+    why) if clang cannot target Arm."""
+    if not clang:
+        print("note: clang not found; Cortex-M4 figures skipped")
+        return False
+    inc = ["-I" + os.path.join(src_dir, *d.split("/"))
+           for d in ("include", "src/common", "src/mlkem", "tests/stubs")]
+    base = [clang] + ARM_TARGET + ARM_FLAGS + inc
+    jobs = [("fips202.o", "common/fips202.c", []), ("pqc_common.o", "common/pqc_common.c", []),
+            ("arith.o", "mlkem/arith.c", [])]
+    for mode in MODES:
+        for ps in PS:
+            jobs.append((os.path.join(mode, "mlkem%s.o" % PSNUM[ps]), "mlkem/mlkem.c",
+                         ["-DMLKEM_K=%d" % K[ps]] + MODE_DEFS[mode]))
+    for out, src, defs in jobs:
+        dst = os.path.join(out_dir, out)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        cmd = base + defs + ["-c", os.path.join(src_dir, "src", *src.split("/")), "-o", dst]
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if r.returncode:
+            if out == "fips202.o":  # first job: probably no Arm target
+                print("note: %s cannot build for Cortex-M4; M4 figures skipped\n%s"
+                      % (clang, r.stderr.strip()[:400]))
+                return False
+            sys.stderr.write(r.stderr)
+            raise SystemExit("Cortex-M4 build failed: " + " ".join(cmd))
+    return True
+
+
+# ------------------------------------------------------------ call graph
+def parse_su(paths):
+    frames = {}
+    for p in paths:
+        for line in open(p):
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) < 2:
+                continue
+            name = parts[0].rsplit(":", 1)[-1]
+            frames[name] = max(frames.get(name, 0), int(parts[1]))
+    return frames
+
+
+def parse_calls(objdump, paths):
+    """Map function -> set of called functions (direct calls and tail calls)."""
+    calls, funcs = {}, set()
+    head = re.compile(r"^[0-9a-f]+ <([^>]+)>:$")
+    reloc = re.compile(r"R_ARM_THM_(?:CALL|JUMP24)\s+(\S+)")
+    branch = re.compile(r"\s(?:bl|blx|b|b\.w|bl\.w)\s+(?:0x)?[0-9a-f]+\s+<([^>+]+)>")
+    for p in paths:
+        cur = None
+        for line in run(objdump, "-dr", "--no-show-raw-insn", p).splitlines():
+            m = head.match(line)
+            if m:
+                cur = m.group(1)
+                funcs.add(cur)
+                calls.setdefault(cur, set())
+                continue
+            if cur is None:
+                continue
+            m = reloc.search(line)
+            if m:
+                calls[cur].add(m.group(1))
+                continue
+            m = branch.search(line)
+            if m and m.group(1) != cur:
+                calls[cur].add(m.group(1))
+    return calls, funcs
+
+
+def worst_case(fn, frames, calls, funcs, memo, stack=()):
+    """Worst-case stack of fn including callees, and the deepest call chain.
+    Tail calls are counted as nested calls (conservative)."""
+    if fn in memo:
+        return memo[fn]
+    if fn in stack:
+        raise RuntimeError("recursion through %s" % fn)
+    if fn not in funcs:  # external (libc, or a platform hook of the secure build)
+        memo[fn] = (EXTERNAL_FRAME, [fn + " (external, assumed)"])
+        return memo[fn]
+    base = frames.get(fn, frames.get(fn.split(".")[0], 0))
+    best, chain = 0, []
+    for c in sorted(calls.get(fn, ())):
+        w, ch = worst_case(c, frames, calls, funcs, memo, stack + (fn,))
+        if w > best:
+            best, chain = w, ch
+    memo[fn] = (base + best, ["%s (%d B)" % (fn, base)] + chain)
+    return memo[fn]
+
+
+def m4_analysis(m4dir, objdump):
+    out = {}
+    for mode in MODES:
+        for ps in PS:
+            objs = [os.path.join(m4dir, "arith.o"), os.path.join(m4dir, "fips202.o"),
+                    os.path.join(m4dir, "pqc_common.o"),
+                    os.path.join(m4dir, mode, "mlkem%s.o" % PSNUM[ps])]
+            sus = [o[:-2] + ".su" for o in objs]
+            frames = parse_su(sus)
+            calls, funcs = parse_calls(objdump, objs)
+            memo, stack, chains = {}, {}, {}
+            for op in OPS:
+                fn = "mlkem%s_%s" % (PSNUM[ps], ENTRY[op])
+                stack[op], chains[op] = worst_case(fn, frames, calls, funcs, memo)
+            text = {os.path.basename(o): obj_size(objdump, o) for o in objs}
+            out[(mode, ps)] = {"stack": stack, "chains": chains, "objects": text,
+                               "functions": func_sizes(objdump, objs[3]),
+                               "frames": frames}
+    return out
+
+
+# ------------------------------------------------------------------ report
+def fmt_b(n):
+    return "%s B" % format(n, ",")
+
+
+def cpu_name():
+    try:
+        for line in open("/proc/cpuinfo"):
+            if line.startswith("model name"):
+                return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return platform.processor() or platform.machine()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--manifest", required=True, help="kpi_inputs.json written by CMake")
+    ap.add_argument("--budgets", required=True)
+    ap.add_argument("--iterations", type=int, default=2000)
+    ap.add_argument("--reuse-bench", action="store_true",
+                    help="reuse the last benchmark JSON instead of running kpi_bench")
+    ap.add_argument("--out-md", required=True)
+    ap.add_argument("--out-json", required=True)
+    ap.add_argument("--qemu-dir", help="build folder of the m4-qemu preset, for the measured "
+                    "Cortex-M4 figures (default: build/m4-qemu next to this build)")
+    a = ap.parse_args()
+    man = json.load(open(a.manifest))
+    bdir = man["build_dir"]
+
+    bench, meta = {}, {}
+    for mode in MODES:
+        path = os.path.join(bdir, "kpi_%s.json" % mode)
+        if not (a.reuse_bench and os.path.exists(path)):
+            subprocess.run([man["bench"][mode], "--iterations", str(a.iterations), "--out", path],
+                           check=True)
+        doc = json.load(open(path))
+        meta[doc["mode"]] = doc
+        for r in doc["results"]:
+            bench[(doc["mode"], r["ps"], r["op"])] = r
+    budgets = json.load(open(a.budgets))
+
+    objdump = man.get("objdump") or tool("llvm-objdump", "llvm-objdump-20", "llvm-objdump-19",
+                                         "llvm-objdump-18", "llvm-objdump-17")
+    if not objdump:
+        raise SystemExit("llvm-objdump not found: install LLVM (it is needed for code size)")
+    m4dir = os.path.join(bdir, "m4")
+    have_m4 = build_m4(man.get("arm_clang") or tool("clang"), man["source_dir"], m4dir)
+    m4 = m4_analysis(m4dir, objdump) if have_m4 else {}
+
+    # Measured Cortex-M4 figures from the QEMU tests (ctest --preset m4-qemu), if run.
+    qdir = a.qemu_dir or os.path.join(man["source_dir"], "build", "m4-qemu")
+    qemu = {}
+    for mode in MODES:
+        path = os.path.join(qdir, "qemu_%s.json" % mode)
+        if os.path.exists(path):
+            doc = json.load(open(path))
+            doc["file_time"] = datetime.datetime.fromtimestamp(
+                os.path.getmtime(path), datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            doc["by"] = {(r["ps"], r["op"]): r for r in doc["results"]}
+            qemu[mode] = doc
+
+    def q_flash(mode, ps):
+        cs = qemu[mode].get("code_size", {})
+        tag = TAG[mode]
+        parts = ("fwlib_common", "fwlib_%s_%s" % (tag, PSNUM[ps]))
+        if not all(p in cs for p in parts):
+            return None
+        return sum(cs[p]["flash"] for p in parts)
+
+    host = {}
+    common = [o for o in re.split(r"[;,]", man["host_objects"]["common"]) if o]
+    for mode in MODES:
+        sub = TAG[mode]
+        for ps in PS:
+            objs = common + [man["host_objects"]["%s_%s" % (sub, PSNUM[ps])]]
+            host[(mode, ps)] = {}
+            for o in objs:
+                name = os.path.basename(o)
+                for ext in (".c.o", ".c.obj"):
+                    if name.endswith(ext):
+                        name = name[:-len(ext)] + ".o"
+                if name == "mlkem.o":
+                    name = "mlkem%s.o" % PSNUM[ps]
+                host[(mode, ps)][name] = obj_size(objdump, o)
+
+    # ---- budget checks
+    checks = []
+    for ps, modes in budgets.get("stack_bytes", {}).items():
+        for mode, ops in modes.items():
+            for op, limit in ops.items():
+                if have_m4:
+                    got = m4[(mode, ps)]["stack"][op]
+                    src = "Cortex-M4 worst case"
+                else:
+                    got = bench[(mode, ps, op)]["stack_bytes"]
+                    src = "host measured"
+                checks.append({"what": "stack %s %s %s" % (ps, mode, op), "limit": limit,
+                               "value": got, "source": src, "ok": got <= limit})
+    flash_limit = budgets.get("code_flash_bytes")
+    if flash_limit and have_m4:
+        for mode in MODES:
+            for ps in PS:
+                got = sum(v[0] for v in m4[(mode, ps)]["objects"].values())
+                checks.append({"what": "flash %s %s" % (ps, mode), "limit": flash_limit,
+                               "value": got, "source": "Cortex-M4 .text", "ok": got <= flash_limit})
+    failed = [c for c in checks if not c["ok"]]
+
+    md = []
+    w = md.append
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    rec = meta.get("recompute", {})
+    w("# Low-memory ML-KEM: KPI report\n")
+    if checks:
+        verdict = ("All %d budgets met." % len(checks)) if not failed else \
+                  ("**%d of %d budgets exceeded.**" % (len(failed), len(checks)))
+    else:
+        verdict = "No budgets set."
+    w("%s Generated %s by the `kpi` build target.\n" % (verdict, now))
+
+    # ---- scorecard
+    w("## Scorecard: ML-KEM-768, default (recompute) mode\n")
+    w("| KPI | keygen | encaps | decaps |")
+    w("| --- | ---: | ---: | ---: |")
+    if have_m4:
+        s = m4[("recompute", "ML-KEM-768")]["stack"]
+        w("| Worst-case stack, Cortex-M4 | %s | %s | %s |" % tuple(fmt_b(s[o]) for o in OPS[:3]))
+    if "recompute" in qemu:
+        q = qemu["recompute"]["by"]
+        w("| Peak stack, Cortex-M4 under QEMU (measured) | %s | %s | %s |" %
+          tuple(fmt_b(q[("ML-KEM-768", o)]["stack_bytes"]) for o in OPS[:3]))
+    w("| Peak stack, host (measured) | %s | %s | %s |" %
+      tuple(fmt_b(bench[("recompute", "ML-KEM-768", o)]["stack_bytes"]) for o in OPS[:3]))
+    w("| Static RAM (.data + .bss) | 0 B | 0 B | 0 B |")
+    w("| Median time, host | %s | %s | %s |" %
+      tuple("%.0f µs" % bench[("recompute", "ML-KEM-768", o)]["us_median"] for o in OPS[:3]))
+    if "recompute" in qemu:
+        q = qemu["recompute"]["by"]
+        w("| Instructions, Cortex-M4 under QEMU | %s | %s | %s |" %
+          tuple(format(q[("ML-KEM-768", o)]["insn_median"], ",") for o in OPS[:3]))
+    if have_m4:
+        fl = sum(v[0] for v in m4[("recompute", "ML-KEM-768")]["objects"].values())
+        line = "\nCode size (flash), Cortex-M4, ML-KEM-768 alone: **%s** (clang objects)" % fmt_b(fl)
+        if "recompute" in qemu and q_flash("recompute", "ML-KEM-768"):
+            line += ", **%s** linked with gcc in the QEMU firmware" % fmt_b(q_flash("recompute", "ML-KEM-768"))
+        w(line + ".")
+    if qemu:
+        v = qemu.get("recompute", next(iter(qemu.values())))["vectors"]
+        w("\nOn the emulated Cortex-M4: %d of %d database vectors passed%s." % (
+            v["passed"], v["total"],
+            "" if v.get("sample_every", 1) == 1 else " (every %dth vector)" % v["sample_every"]))
+    w("")
+
+    # ---- secure build cost
+    w("## Cost of the secure build (ML-KEM-768)\n")
+    w("The secure build (`MLKEM_SECURE=1`, recompute mode) adds the countermeasures of "
+      "`src/mlkem/secure.h`: redundant decryption, re-encryption and encapsulation, hardened "
+      "comparison and selection, loop and control-flow checks, a pairwise consistency test "
+      "after key generation, shuffling and random delays "
+      "(see `docs/countermeasures-catalog.pdf`). Baseline = default recompute build.\n")
+    w("| KPI | Operation | Baseline | Secure | Ratio |")
+    w("| --- | --- | ---: | ---: | ---: |")
+    ps7 = "ML-KEM-768"
+
+    def cost_row(label, op, a, b, fmt):
+        ratio = ("%.2f×" % (b / a)) if a else "—"
+        w("| %s | %s | %s | %s | %s |" % (label, op, fmt(a), fmt(b), ratio))
+    for op in OPS[:3]:
+        if have_m4:
+            cost_row("Worst-case stack, Cortex-M4", op, m4[("recompute", ps7)]["stack"][op],
+                     m4[("secure", ps7)]["stack"][op], fmt_b)
+    for op in OPS[:3]:
+        if "recompute" in qemu and "secure" in qemu:
+            cost_row("Instructions, Cortex-M4 under QEMU", op,
+                     qemu["recompute"]["by"][(ps7, op)]["insn_median"],
+                     qemu["secure"]["by"][(ps7, op)]["insn_median"], lambda v: format(v, ","))
+    for op in OPS[:3]:
+        cost_row("Median time, host", op, bench[("recompute", ps7, op)]["us_median"],
+                 bench[("secure", ps7, op)]["us_median"], lambda v: "%.0f µs" % v)
+    if have_m4:
+        cost_row("Code size, Cortex-M4 (clang objects)", "all",
+                 sum(v[0] for v in m4[("recompute", ps7)]["objects"].values()),
+                 sum(v[0] for v in m4[("secure", ps7)]["objects"].values()), fmt_b)
+    if "recompute" in qemu and "secure" in qemu and q_flash("recompute", ps7) and q_flash("secure", ps7):
+        cost_row("Linked flash, QEMU firmware (gcc)", "all", q_flash("recompute", ps7),
+                 q_flash("secure", ps7), fmt_b)
+    w("\nThe secure build's key generation includes the pairwise consistency test (an "
+      "encapsulation and a decapsulation), and its stack is the larger of key generation and "
+      "that decapsulation. Calls to the platform hooks (`pqc_platform_random32`, "
+      "`pqc_platform_fault`) are counted as %d B each in the worst case.\n" % EXTERNAL_FRAME)
+
+    # ---- budgets
+    w("## Budgets\n")
+    if checks:
+        w("Checked against `kpi_budgets.json`.\n")
+        w("| Budget | Limit | Value | Source | Status |")
+        w("| --- | ---: | ---: | --- | --- |")
+        for c in checks:
+            w("| %s | %s | %s | %s | %s |" % (c["what"], fmt_b(c["limit"]), fmt_b(c["value"]),
+                                             c["source"], "met" if c["ok"] else "**exceeded**"))
+    else:
+        w("No budgets set in `kpi_budgets.json`.")
+    w("")
+
+    # ---- stack
+    w("## Stack\n")
+    if have_m4:
+        w("Worst-case stack on a Cortex-M4: each function's frame from `-fstack-usage`, summed "
+          "along the deepest path of the call graph read from the object code. Tail calls count "
+          "as nested calls, and libc calls (`memcpy`, `memset`, `memcmp`) as %d B each, so the "
+          "figure is an upper bound. No recursion and no indirect calls exist.\n" % EXTERNAL_FRAME)
+        w("| Mode | Parameter set | keygen | encaps | decaps | check_ek | check_dk |")
+        w("| --- | --- | ---: | ---: | ---: | ---: | ---: |")
+        for mode in MODES:
+            for ps in PS:
+                s = m4[(mode, ps)]["stack"]
+                w("| %s | %s | %s |" % (mode, ps, " | ".join(fmt_b(s[o]) for o in OPS)))
+        w("")
+        ch = m4[("recompute", "ML-KEM-768")]["chains"]["decaps"]
+        w("Deepest path, ML-KEM-768 decaps (recompute): " + " → ".join(ch) + ".\n")
+    w("Measured peak stack on the host (%s, %s, `%s`): stack painted, call made, deepest byte "
+      "found, empty call (%d B) subtracted. \"negligible\" means no deeper than the empty call.\n"
+      % (man.get("system", "?"), rec.get("compiler", "?"), rec.get("cflags", "?"),
+         rec.get("stack_baseline_bytes", 0)))
+    w("| Mode | Parameter set | keygen | encaps | decaps | check_ek | check_dk |")
+    w("| --- | --- | ---: | ---: | ---: | ---: | ---: |")
+    for mode in MODES:
+        for ps in PS:
+            cells = []
+            for o in OPS:
+                v = bench[(mode, ps, o)]["stack_bytes"]
+                cells.append(fmt_b(v) if v else "negligible")
+            w("| %s | %s | %s |" % (mode, ps, " | ".join(cells)))
+    w("")
+
+    # ---- RAM
+    w("## RAM footprint\n")
+    src = "Cortex-M4 worst-case stack" if have_m4 else "host measured stack"
+    w("Total RAM for one operation = library stack (%s) + static RAM (none) + the buffers the "
+      "caller must provide. Encapsulation counts ek in RAM; it can stay in flash, which saves "
+      "its size.\n" % src)
+    w("| Mode | Parameter set | Operation | Library stack | Caller buffers | Total |")
+    w("| --- | --- | --- | ---: | ---: | ---: |")
+    ram = {}
+    for mode in MODES:
+        for ps in PS:
+            ek, dk, ct = SIZES[ps]
+            bufs = {"keygen": ek + dk + 64, "encaps": ek + ct + 32 + 32, "decaps": dk + ct + 32}
+            for op in ("keygen", "encaps", "decaps"):
+                st = m4[(mode, ps)]["stack"][op] if have_m4 else bench[(mode, ps, op)]["stack_bytes"]
+                ram[(mode, ps, op)] = (st, bufs[op], st + bufs[op])
+                w("| %s | %s | %s | %s | %s | %s |" % (mode, ps, op, fmt_b(st), fmt_b(bufs[op]),
+                                                     fmt_b(st + bufs[op])))
+    w("\nCaller buffers: keygen = ek + dk + d,z; encaps = ek + ct + m + shared key; "
+      "decaps = dk + ct + shared key.\n")
+
+    # ---- code size
+    w("## Code size\n")
+    if have_m4:
+        w("Cortex-M4, Thumb-2, clang `-Os` (`.text` including constant tables; `.data` and "
+          "`.bss` are zero). One parameter set needs the shared Keccak and helper objects, the "
+          "ML-KEM arithmetic object, and its own ML-KEM object.\n")
+        w("| Mode | Parameter set | Keccak and helpers (fips202.o, pqc_common.o) | Arithmetic (arith.o) | ML-KEM | Total flash |")
+        w("| --- | --- | ---: | ---: | ---: | ---: |")
+        for mode in MODES:
+            for ps in PS:
+                o = m4[(mode, ps)]["objects"]
+                mk = o["mlkem%s.o" % PSNUM[ps]][0]
+                tot = sum(v[0] for v in o.values())
+                w("| %s | %s | %s | %s | %s | %s |" % (mode, ps, fmt_b(o["fips202.o"][0] + o["pqc_common.o"][0]),
+                                                     fmt_b(o["arith.o"][0]), fmt_b(mk), fmt_b(tot)))
+        allps = sum(m4[("recompute", ps)]["objects"]["mlkem%s.o" % PSNUM[ps]][0] for ps in PS) + \
+            m4[("recompute", "ML-KEM-768")]["objects"]["fips202.o"][0] + \
+            m4[("recompute", "ML-KEM-768")]["objects"]["pqc_common.o"][0] + \
+            m4[("recompute", "ML-KEM-768")]["objects"]["arith.o"][0]
+        w("\nAll three parameter sets in one image (recompute): %s.\n" % fmt_b(allps))
+        w("Largest functions, ML-KEM-768 object (recompute), Cortex-M4:\n")
+        w("| Function | Size |")
+        w("| --- | ---: |")
+        for name, sz in m4[("recompute", "ML-KEM-768")]["functions"][:10]:
+            w("| `%s` | %s |" % (name, fmt_b(sz)))
+        w("")
+    w("Host (%s), %s `%s`:\n" % (man.get("system", "?"), rec.get("compiler", "?"),
+                                   rec.get("cflags", "?")))
+    w("| Mode | Parameter set | Code + constants | `.data` + `.bss` |")
+    w("| --- | --- | ---: | ---: |")
+    for mode in MODES:
+        for ps in PS:
+            o = host[(mode, ps)]
+            w("| %s | %s | %s | %s |" % (mode, ps, fmt_b(sum(v[0] for v in o.values())),
+                                        fmt_b(sum(v[1] + v[2] for v in o.values()))))
+    w("")
+
+    # ---- performance
+    w("## Performance\n")
+    w("Host: %s, one thread, %d timed calls per operation after 20 warm-up calls. "
+      "Medians are the headline figure; TSC is the x86 time-stamp counter (constant rate, not "
+      "core cycles). No Cortex-M timings: the build has no board or emulator to run them on. "
+      "On a target, read the DWT cycle counter around each call.\n"
+      % (cpu_name(), rec.get("iterations", 0)))
+    w("| Mode | Parameter set | Operation | Median | Min | Mean | p95 | Ops/s | TSC median |")
+    w("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |")
+    for mode in MODES:
+        for ps in PS:
+            for op in OPS:
+                r = bench[(mode, ps, op)]
+                ops = 1e6 / r["us_median"] if r["us_median"] > 0 else 0
+                w("| %s | %s | %s | %.1f µs | %.1f µs | %.1f µs | %.1f µs | %s | %s |" % (
+                    mode, ps, op, r["us_median"], r["us_min"], r["us_mean"], r["us_p95"],
+                    format(int(ops), ","), format(r["tsc_median"], ",")))
+    w("\nSpeed of balanced mode relative to recompute (median time ratio):\n")
+    w("| Parameter set | keygen | encaps | decaps |")
+    w("| --- | ---: | ---: | ---: |")
+    for ps in PS:
+        w("| %s | %s |" % (ps, " | ".join(
+            "%.2f×" % (bench[("recompute", ps, o)]["us_median"] / bench[("balanced", ps, o)]["us_median"])
+            for o in OPS[:3])))
+    w("")
+
+    # ---- Cortex-M4 under QEMU
+    w("## Cortex-M4 under QEMU (measured)\n")
+    if not qemu:
+        w("Not run in this build. Run `ctest --preset m4-qemu` (or `make qemu`), then build the "
+          "`kpi` target again; the figures are read from `build/m4-qemu/qemu_*.json`.\n")
+    else:
+        any_doc = next(iter(qemu.values()))
+        w("The test firmware (`target/`) runs every database vector on QEMU's `%s` machine "
+          "(Cortex-M4), built with arm-none-eabi-gcc `-Os`. Stack is measured on the target by "
+          "painting; instructions come from SysTick under `-icount`. Results from %s.\n"
+          % (any_doc.get("where", "?").replace("QEMU ", ""), any_doc["file_time"]))
+        w("| Mode | Vectors passed |")
+        w("| --- | ---: |")
+        for mode in MODES:
+            if mode in qemu:
+                v = qemu[mode]["vectors"]
+                w("| %s | %d of %d%s |" % (mode, v["passed"], v["total"],
+                                          "" if v.get("sample_every", 1) == 1
+                                          else " (every %dth)" % v["sample_every"]))
+        w("")
+        w("Measured stack on the target against the static worst case of the clang build, and "
+          "instructions per call (median). Instruction counts are not cycles: on a real "
+          "Cortex-M4 loads, multiplies, taken branches and flash wait states add cycles.\n")
+        w("| Mode | Parameter set | Operation | Stack, measured (gcc) | Worst case (clang) | Instructions |")
+        w("| --- | --- | --- | ---: | ---: | ---: |")
+        for mode in MODES:
+            if mode not in qemu:
+                continue
+            for ps in PS:
+                for op in OPS[:3]:
+                    r = qemu[mode]["by"].get((ps, op))
+                    if not r:
+                        continue
+                    wc = fmt_b(m4[(mode, ps)]["stack"][op]) if have_m4 else "—"
+                    ins = format(r["insn_median"], ",") if r["insn_median"] is not None else "—"
+                    w("| %s | %s | %s | %s | %s | %s |" % (mode, ps, op, fmt_b(r["stack_bytes"]),
+                                                         wc, ins))
+        w("")
+        w("Linked flash of the library in the firmware (gcc, `--gc-sections`; Keccak and "
+          "arithmetic plus one parameter set). `memcpy`, `memset` and `memcmp` from newlib-nano "
+          "add %s for the whole firmware.\n"
+          % fmt_b(any_doc.get("code_size", {}).get("libc", {}).get("flash", 0)))
+        w("| Mode | ML-KEM-512 | ML-KEM-768 | ML-KEM-1024 |")
+        w("| --- | ---: | ---: | ---: |")
+        for mode in MODES:
+            if mode in qemu:
+                w("| %s | %s |" % (mode, " | ".join(
+                    fmt_b(q_flash(mode, ps)) if q_flash(mode, ps) else "—" for ps in PS)))
+        w("")
+
+    # ---- method
+    w("## Method\n")
+    w("- **Builds:** host objects use %s with `%s` (CMake, %s); the Cortex-M4 objects use clang "
+      "`--target=thumbv7em-none-eabi -mcpu=cortex-m4 -Os` with a stub `string.h`. They are "
+      "compiled, not linked or run." % (rec.get("compiler", "?"), rec.get("cflags", "?"),
+                                         man.get("system", "?")))
+    w("- **Code size** is code plus read-only data (constant tables and unwind tables), read "
+      "from the section headers with `llvm-objdump -h`.")
+    w("- **Host stack figures** come from running the code. **Cortex-M4 figures** come from "
+      "static analysis of the object code and are upper bounds.")
+    w("- **Timing** varies with machine load. Compare runs on the same machine, and use the "
+      "medians.")
+    w("- **Cortex-M4 under QEMU:** measured, but QEMU counts instructions, not cycles. Real "
+      "cycle counts need a board (DWT cycle counter); the same firmware protocol works over a "
+      "board's UART with `tools/qemu_runner.py --serial`.")
+    w("- **Machine-readable copy:** `report/kpi.json` has every figure, for tracking across "
+      "commits.")
+    w("")
+    os.makedirs(os.path.dirname(a.out_md) or ".", exist_ok=True)
+    open(a.out_md, "w", encoding="utf-8", newline="\n").write("\n".join(md))
+
+    js = {
+        "generated": now, "host_cpu": cpu_name(), "budgets_ok": not failed, "checks": checks,
+        "host": {"cflags": rec.get("cflags"), "compiler": rec.get("compiler"),
+                 "system": man.get("system"),
+                 "iterations": rec.get("iterations")},
+        "results": [],
+        "qemu": {m: {k: v for k, v in d.items() if k != "by"} for m, d in qemu.items()},
+    }
+    for mode in MODES:
+        for ps in PS:
+            entry = {"mode": mode, "ps": ps, "ops": {},
+                     "host_text_bytes": sum(v[0] for v in host[(mode, ps)].values())}
+            if have_m4:
+                entry["m4_text_bytes"] = sum(v[0] for v in m4[(mode, ps)]["objects"].values())
+            for op in OPS:
+                r = dict(bench[(mode, ps, op)])
+                r.pop("ps", None); r.pop("op", None)
+                r["host_stack_bytes"] = r.pop("stack_bytes")
+                if have_m4:
+                    r["m4_worst_case_stack_bytes"] = m4[(mode, ps)]["stack"][op]
+                if (mode, ps, op) in ram:
+                    r["ram_total_bytes"] = ram[(mode, ps, op)][2]
+                entry["ops"][op] = r
+            js["results"].append(entry)
+    open(a.out_json, "w", encoding="utf-8", newline="\n").write(json.dumps(js, indent=2, ensure_ascii=False) + "\n")
+    print("wrote %s and %s (%s)" % (a.out_md, a.out_json,
+                                    "budgets met" if not failed else "%d budgets exceeded" % len(failed)))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

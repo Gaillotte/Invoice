@@ -1,0 +1,1106 @@
+{
+  "generated": "2026-12-13 08:59 UTC",
+  "host_cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "budgets_ok": true,
+  "checks": [
+    {
+      "what": "stack ML-KEM-768 recompute keygen",
+      "limit": 1024,
+      "value": 984,
+      "source": "Cortex-M4 worst case",
+      "ok": true
+    },
+    {
+      "what": "stack ML-KEM-768 recompute encaps",
+      "limit": 1664,
+      "value": 1640,
+      "source": "Cortex-M4 worst case",
+      "ok": true
+    },
+    {
+      "what": "stack ML-KEM-768 recompute decaps",
+      "limit": 1920,
+      "value": 1736,
+      "source": "Cortex-M4 worst case",
+      "ok": true
+    },
+    {
+      "what": "stack ML-KEM-768 balanced keygen",
+      "limit": 1024,
+      "value": 976,
+      "source": "Cortex-M4 worst case",
+      "ok": true
+    },
+    {
+      "what": "stack ML-KEM-768 balanced encaps",
+      "limit": 2560,
+      "value": 2272,
+      "source": "Cortex-M4 worst case",
+      "ok": true
+    },
+    {
+      "what": "stack ML-KEM-768 balanced decaps",
+      "limit": 2688,
+      "value": 2368,
+      "source": "Cortex-M4 worst case",
+      "ok": true
+    }
+  ],
+  "host": {
+    "cflags": "-Os -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Werror -fstack-usage",
+    "compiler": "gcc 13.3.0",
+    "system": "Linux x86_64",
+    "iterations": 2000
+  },
+  "results": [
+    {
+      "mode": "recompute",
+      "ps": "ML-KEM-512",
+      "ops": {
+        "keygen": {
+          "us_min": 97.74,
+          "us_median": 103.528,
+          "us_mean": 106.944,
+          "us_p95": 120.486,
+          "tsc_median": 238022,
+          "host_stack_bytes": 871,
+          "m4_worst_case_stack_bytes": 984,
+          "ram_total_bytes": 3480
+        },
+        "encaps": {
+          "us_min": 145.403,
+          "us_median": 146.434,
+          "us_mean": 149.666,
+          "us_p95": 163.411,
+          "tsc_median": 336706,
+          "host_stack_bytes": 1559,
+          "m4_worst_case_stack_bytes": 1640,
+          "ram_total_bytes": 3272
+        },
+        "decaps": {
+          "us_min": 176.713,
+          "us_median": 178.001,
+          "us_mean": 184.879,
+          "us_p95": 197.858,
+          "tsc_median": 409304,
+          "host_stack_bytes": 1655,
+          "m4_worst_case_stack_bytes": 1736,
+          "ram_total_bytes": 4168
+        },
+        "check_ek": {
+          "us_min": 0.483,
+          "us_median": 0.492,
+          "us_mean": 0.499,
+          "us_p95": 0.496,
+          "tsc_median": 1054,
+          "host_stack_bytes": 0,
+          "m4_worst_case_stack_bytes": 0
+        },
+        "check_dk": {
+          "us_min": 17.775,
+          "us_median": 18.118,
+          "us_mean": 22.012,
+          "us_p95": 33.358,
+          "tsc_median": 41590,
+          "host_stack_bytes": 263,
+          "m4_worst_case_stack_bytes": 416
+        }
+      },
+      "host_text_bytes": 7789,
+      "m4_text_bytes": 6526
+    },
+    {
+      "mode": "recompute",
+      "ps": "ML-KEM-768",
+      "ops": {
+        "keygen": {
+          "us_min": 165.154,
+          "us_median": 170.443,
+          "us_mean": 183.051,
+          "us_p95": 223.978,
+          "tsc_median": 391926,
+          "host_stack_bytes": 855,
+          "m4_worst_case_stack_bytes": 984,
+          "ram_total_bytes": 4632
+        },
+        "encaps": {
+          "us_min": 235.13,
+          "us_median": 237.892,
+          "us_mean": 246.827,
+          "us_p95": 275.879,
+          "tsc_median": 547066,
+          "host_stack_bytes": 1543,
+          "m4_worst_case_stack_bytes": 1640,
+          "ram_total_bytes": 3976
+        },
+        "decaps": {
+          "us_min": 279.146,
+          "us_median": 282.571,
+          "us_mean": 290.846,
+          "us_p95": 311.564,
+          "tsc_median": 649776,
+          "host_stack_bytes": 1639,
+          "m4_worst_case_stack_bytes": 1736,
+          "ram_total_bytes": 5256
+        },
+        "check_ek": {
+          "us_min": 0.698,
+          "us_median": 0.708,
+          "us_mean": 0.718,
+          "us_p95": 0.715,
+          "tsc_median": 1552,
+          "host_stack_bytes": 0,
+          "m4_worst_case_stack_bytes": 0
+        },
+        "check_dk": {
+          "us_min": 26.561,
+          "us_median": 27.034,
+          "us_mean": 27.852,
+          "us_p95": 33.523,
+          "tsc_median": 62090,
+          "host_stack_bytes": 263,
+          "m4_worst_case_stack_bytes": 416
+        }
+      },
+      "host_text_bytes": 7471,
+      "m4_text_bytes": 6108
+    },
+    {
+      "mode": "recompute",
+      "ps": "ML-KEM-1024",
+      "ops": {
+        "keygen": {
+          "us_min": 268.767,
+          "us_median": 274.474,
+          "us_mean": 279.808,
+          "us_p95": 300.071,
+          "tsc_median": 631198,
+          "host_stack_bytes": 855,
+          "m4_worst_case_stack_bytes": 984,
+          "ram_total_bytes": 5784
+        },
+        "encaps": {
+          "us_min": 362.369,
+          "us_median": 375.289,
+          "us_mean": 380.557,
+          "us_p95": 396.574,
+          "tsc_median": 863070,
+          "host_stack_bytes": 1543,
+          "m4_worst_case_stack_bytes": 1640,
+          "ram_total_bytes": 4840
+        },
+        "decaps": {
+          "us_min": 408.893,
+          "us_median": 442.058,
+          "us_mean": 443.384,
+          "us_p95": 471.373,
+          "tsc_median": 1016580,
+          "host_stack_bytes": 1639,
+          "m4_worst_case_stack_bytes": 1744,
+          "ram_total_bytes": 6512
+        },
+        "check_ek": {
+          "us_min": 0.914,
+          "us_median": 0.926,
+          "us_mean": 0.94,
+          "us_p95": 0.933,
+          "tsc_median": 2052,
+          "host_stack_bytes": 0,
+          "m4_worst_case_stack_bytes": 0
+        },
+        "check_dk": {
+          "us_min": 35.501,
+          "us_median": 35.932,
+          "us_mean": 36.804,
+          "us_p95": 47.69,
+          "tsc_median": 82560,
+          "host_stack_bytes": 263,
+          "m4_worst_case_stack_bytes": 416
+        }
+      },
+      "host_text_bytes": 7503,
+      "m4_text_bytes": 6144
+    },
+    {
+      "mode": "balanced",
+      "ps": "ML-KEM-512",
+      "ops": {
+        "keygen": {
+          "us_min": 105.845,
+          "us_median": 114.575,
+          "us_mean": 117.422,
+          "us_p95": 129.362,
+          "tsc_median": 263430,
+          "host_stack_bytes": 903,
+          "m4_worst_case_stack_bytes": 992,
+          "ram_total_bytes": 3488
+        },
+        "encaps": {
+          "us_min": 118.812,
+          "us_median": 124.54,
+          "us_mean": 126.448,
+          "us_p95": 140.11,
+          "tsc_median": 286354,
+          "host_stack_bytes": 1863,
+          "m4_worst_case_stack_bytes": 1888,
+          "ram_total_bytes": 3520
+        },
+        "decaps": {
+          "us_min": 150.508,
+          "us_median": 157.714,
+          "us_mean": 159.904,
+          "us_p95": 174.151,
+          "tsc_median": 362652,
+          "host_stack_bytes": 1959,
+          "m4_worst_case_stack_bytes": 1984,
+          "ram_total_bytes": 4416
+        },
+        "check_ek": {
+          "us_min": 0.482,
+          "us_median": 0.491,
+          "us_mean": 0.499,
+          "us_p95": 0.496,
+          "tsc_median": 1054,
+          "host_stack_bytes": 0,
+          "m4_worst_case_stack_bytes": 0
+        },
+        "check_dk": {
+          "us_min": 18.315,
+          "us_median": 18.954,
+          "us_mean": 19.895,
+          "us_p95": 20.94,
+          "tsc_median": 43516,
+          "host_stack_bytes": 263,
+          "m4_worst_case_stack_bytes": 416
+        }
+      },
+      "host_text_bytes": 7832,
+      "m4_text_bytes": 6294
+    },
+    {
+      "mode": "balanced",
+      "ps": "ML-KEM-768",
+      "ops": {
+        "keygen": {
+          "us_min": 176.062,
+          "us_median": 190.697,
+          "us_mean": 191.744,
+          "us_p95": 205.154,
+          "tsc_median": 438506,
+          "host_stack_bytes": 919,
+          "m4_worst_case_stack_bytes": 976,
+          "ram_total_bytes": 4624
+        },
+        "encaps": {
+          "us_min": 202.913,
+          "us_median": 216.35,
+          "us_mean": 218.36,
+          "us_p95": 232.298,
+          "tsc_median": 497466,
+          "host_stack_bytes": 2247,
+          "m4_worst_case_stack_bytes": 2272,
+          "ram_total_bytes": 4608
+        },
+        "decaps": {
+          "us_min": 247.089,
+          "us_median": 265.396,
+          "us_mean": 276.1,
+          "us_p95": 353.703,
+          "tsc_median": 610322,
+          "host_stack_bytes": 2343,
+          "m4_worst_case_stack_bytes": 2368,
+          "ram_total_bytes": 5888
+        },
+        "check_ek": {
+          "us_min": 0.698,
+          "us_median": 0.708,
+          "us_mean": 0.725,
+          "us_p95": 0.715,
+          "tsc_median": 1552,
+          "host_stack_bytes": 0,
+          "m4_worst_case_stack_bytes": 0
+        },
+        "check_dk": {
+          "us_min": 27.481,
+          "us_median": 30.823,
+          "us_mean": 30.305,
+          "us_p95": 31.51,
+          "tsc_median": 70812,
+          "host_stack_bytes": 263,
+          "m4_worst_case_stack_bytes": 416
+        }
+      },
+      "host_text_bytes": 7537,
+      "m4_text_bytes": 5844
+    },
+    {
+      "mode": "balanced",
+      "ps": "ML-KEM-1024",
+      "ops": {
+        "keygen": {
+          "us_min": 285.976,
+          "us_median": 298.496,
+          "us_mean": 302.149,
+          "us_p95": 319.631,
+          "tsc_median": 686384,
+          "host_stack_bytes": 919,
+          "m4_worst_case_stack_bytes": 976,
+          "ram_total_bytes": 5776
+        },
+        "encaps": {
+          "us_min": 307.238,
+          "us_median": 326.958,
+          "us_mean": 332.04,
+          "us_p95": 358.791,
+          "tsc_median": 751910,
+          "host_stack_bytes": 2631,
+          "m4_worst_case_stack_bytes": 2656,
+          "ram_total_bytes": 5856
+        },
+        "decaps": {
+          "us_min": 368.43,
+          "us_median": 389.704,
+          "us_mean": 392.57,
+          "us_p95": 416.984,
+          "tsc_median": 896144,
+          "host_stack_bytes": 2727,
+          "m4_worst_case_stack_bytes": 2760,
+          "ram_total_bytes": 7528
+        },
+        "check_ek": {
+          "us_min": 0.914,
+          "us_median": 0.926,
+          "us_mean": 0.953,
+          "us_p95": 0.933,
+          "tsc_median": 2052,
+          "host_stack_bytes": 0,
+          "m4_worst_case_stack_bytes": 0
+        },
+        "check_dk": {
+          "us_min": 36.678,
+          "us_median": 41.202,
+          "us_mean": 40.848,
+          "us_p95": 50.899,
+          "tsc_median": 94684,
+          "host_stack_bytes": 263,
+          "m4_worst_case_stack_bytes": 416
+        }
+      },
+      "host_text_bytes": 7571,
+      "m4_text_bytes": 5884
+    },
+    {
+      "mode": "secure",
+      "ps": "ML-KEM-512",
+      "ops": {
+        "keygen": {
+          "us_min": 679.004,
+          "us_median": 715.8,
+          "us_mean": 718.264,
+          "us_p95": 741.772,
+          "tsc_median": 1646150,
+          "host_stack_bytes": 1815,
+          "m4_worst_case_stack_bytes": 1832,
+          "ram_total_bytes": 4328
+        },
+        "encaps": {
+          "us_min": 264.246,
+          "us_median": 274.576,
+          "us_mean": 282.442,
+          "us_p95": 304.032,
+          "tsc_median": 631438,
+          "host_stack_bytes": 1591,
+          "m4_worst_case_stack_bytes": 1664,
+          "ram_total_bytes": 3296
+        },
+        "decaps": {
+          "us_min": 312.047,
+          "us_median": 318.406,
+          "us_mean": 332.577,
+          "us_p95": 379.557,
+          "tsc_median": 732212,
+          "host_stack_bytes": 1671,
+          "m4_worst_case_stack_bytes": 1720,
+          "ram_total_bytes": 4152
+        },
+        "check_ek": {
+          "us_min": 0.482,
+          "us_median": 0.492,
+          "us_mean": 0.499,
+          "us_p95": 0.497,
+          "tsc_median": 1054,
+          "host_stack_bytes": 0,
+          "m4_worst_case_stack_bytes": 0
+        },
+        "check_dk": {
+          "us_min": 17.421,
+          "us_median": 17.837,
+          "us_mean": 18.181,
+          "us_p95": 18.061,
+          "tsc_median": 40946,
+          "host_stack_bytes": 263,
+          "m4_worst_case_stack_bytes": 416
+        }
+      },
+      "host_text_bytes": 10431,
+      "m4_text_bytes": 8198
+    },
+    {
+      "mode": "secure",
+      "ps": "ML-KEM-768",
+      "ops": {
+        "keygen": {
+          "us_min": 1179.474,
+          "us_median": 1208.443,
+          "us_mean": 1226.399,
+          "us_p95": 1317.086,
+          "tsc_median": 2779228,
+          "host_stack_bytes": 1799,
+          "m4_worst_case_stack_bytes": 1832,
+          "ram_total_bytes": 5480
+        },
+        "encaps": {
+          "us_min": 464.905,
+          "us_median": 481.738,
+          "us_mean": 482.656,
+          "us_p95": 508.77,
+          "tsc_median": 1107798,
+          "host_stack_bytes": 1575,
+          "m4_worst_case_stack_bytes": 1664,
+          "ram_total_bytes": 4000
+        },
+        "decaps": {
+          "us_min": 524.245,
+          "us_median": 541.977,
+          "us_mean": 544.853,
+          "us_p95": 573.47,
+          "tsc_median": 1246380,
+          "host_stack_bytes": 1655,
+          "m4_worst_case_stack_bytes": 1720,
+          "ram_total_bytes": 5240
+        },
+        "check_ek": {
+          "us_min": 0.699,
+          "us_median": 0.709,
+          "us_mean": 0.737,
+          "us_p95": 0.715,
+          "tsc_median": 1554,
+          "host_stack_bytes": 0,
+          "m4_worst_case_stack_bytes": 0
+        },
+        "check_dk": {
+          "us_min": 26.138,
+          "us_median": 26.591,
+          "us_mean": 27.159,
+          "us_p95": 27.02,
+          "tsc_median": 61076,
+          "host_stack_bytes": 263,
+          "m4_worst_case_stack_bytes": 416
+        }
+      },
+      "host_text_bytes": 10156,
+      "m4_text_bytes": 7828
+    },
+    {
+      "mode": "secure",
+      "ps": "ML-KEM-1024",
+      "ops": {
+        "keygen": {
+          "us_min": 1840.372,
+          "us_median": 1930.345,
+          "us_mean": 1958.629,
+          "us_p95": 2091.315,
+          "tsc_median": 4439508,
+          "host_stack_bytes": 1799,
+          "m4_worst_case_stack_bytes": 1832,
+          "ram_total_bytes": 6632
+        },
+        "encaps": {
+          "us_min": 747.571,
+          "us_median": 768.081,
+          "us_mean": 778.199,
+          "us_p95": 804.071,
+          "tsc_median": 1766420,
+          "host_stack_bytes": 1575,
+          "m4_worst_case_stack_bytes": 1664,
+          "ram_total_bytes": 4864
+        },
+        "decaps": {
+          "us_min": 794.754,
+          "us_median": 846.477,
+          "us_mean": 856.122,
+          "us_p95": 892.439,
+          "tsc_median": 1946732,
+          "host_stack_bytes": 1655,
+          "m4_worst_case_stack_bytes": 1720,
+          "ram_total_bytes": 6488
+        },
+        "check_ek": {
+          "us_min": 0.912,
+          "us_median": 0.926,
+          "us_mean": 0.949,
+          "us_p95": 0.938,
+          "tsc_median": 2054,
+          "host_stack_bytes": 0,
+          "m4_worst_case_stack_bytes": 0
+        },
+        "check_dk": {
+          "us_min": 34.731,
+          "us_median": 35.475,
+          "us_mean": 36.636,
+          "us_p95": 47.218,
+          "tsc_median": 81508,
+          "host_stack_bytes": 263,
+          "m4_worst_case_stack_bytes": 416
+        }
+      },
+      "host_text_bytes": 10174,
+      "m4_text_bytes": 7858
+    }
+  ],
+  "qemu": {
+    "recompute": {
+      "mode": "recompute",
+      "info": "mlkem-fw; mode=recompute; link=batch; compiler=gcc 13.2.1 20231009; cflags=-mcpu=cortex-m4 -mthumb -mfloat-abi=soft -Os -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Werror -ffunction-sections -fdata-sections -fstack-usage; ticks=SysTick at 25 MHz under QEMU -icount (instruction count)",
+      "where": "QEMU mps2-an386",
+      "link": "batch",
+      "icount": true,
+      "ticks_per_insn": 0.0249975,
+      "stack_baseline_bytes": 64,
+      "vectors": {
+        "total": 10830,
+        "passed": 10830,
+        "failed": 0,
+        "harness": 60,
+        "sample_every": 1
+      },
+      "elapsed_s": 19.5,
+      "results": [
+        {
+          "ps": "ML-KEM-512",
+          "op": "keygen",
+          "stack_bytes": 960,
+          "calls": 1320,
+          "insn_median": 1740734,
+          "insn_min": 1738533,
+          "insn_max": 1797699
+        },
+        {
+          "ps": "ML-KEM-512",
+          "op": "encaps",
+          "stack_bytes": 1592,
+          "calls": 1184,
+          "insn_median": 2337673,
+          "insn_min": 2335513,
+          "insn_max": 2394679
+        },
+        {
+          "ps": "ML-KEM-512",
+          "op": "decaps",
+          "stack_bytes": 1696,
+          "calls": 2217,
+          "insn_median": 2795399,
+          "insn_min": 2793199,
+          "insn_max": 2852405
+        },
+        {
+          "ps": "ML-KEM-512",
+          "op": "check_ek",
+          "stack_bytes": 0,
+          "calls": 10,
+          "insn_median": 5400,
+          "insn_min": 5400,
+          "insn_max": 5440
+        },
+        {
+          "ps": "ML-KEM-512",
+          "op": "check_dk",
+          "stack_bytes": 368,
+          "calls": 10,
+          "insn_median": 341794,
+          "insn_min": 341754,
+          "insn_max": 341794
+        },
+        {
+          "ps": "ML-KEM-768",
+          "op": "keygen",
+          "stack_bytes": 952,
+          "calls": 1321,
+          "insn_median": 2815561,
+          "insn_min": 2811681,
+          "insn_max": 2925332
+        },
+        {
+          "ps": "ML-KEM-768",
+          "op": "encaps",
+          "stack_bytes": 1584,
+          "calls": 1184,
+          "insn_median": 3715251,
+          "insn_min": 3711371,
+          "insn_max": 3826182
+        },
+        {
+          "ps": "ML-KEM-768",
+          "op": "decaps",
+          "stack_bytes": 1688,
+          "calls": 2218,
+          "insn_median": 4378477,
+          "insn_min": 4374597,
+          "insn_max": 4489448
+        },
+        {
+          "ps": "ML-KEM-768",
+          "op": "check_ek",
+          "stack_bytes": 0,
+          "calls": 10,
+          "insn_median": 8080,
+          "insn_min": 8080,
+          "insn_max": 8120
+        },
+        {
+          "ps": "ML-KEM-768",
+          "op": "check_dk",
+          "stack_bytes": 368,
+          "calls": 10,
+          "insn_median": 511251,
+          "insn_min": 511251,
+          "insn_max": 511291
+        },
+        {
+          "ps": "ML-KEM-1024",
+          "op": "keygen",
+          "stack_bytes": 952,
+          "calls": 1322,
+          "insn_median": 4501590,
+          "insn_min": 4495889,
+          "insn_max": 4612021
+        },
+        {
+          "ps": "ML-KEM-1024",
+          "op": "encaps",
+          "stack_bytes": 1584,
+          "calls": 1184,
+          "insn_median": 5976677,
+          "insn_min": 5970997,
+          "insn_max": 6087448
+        },
+        {
+          "ps": "ML-KEM-1024",
+          "op": "decaps",
+          "stack_bytes": 1688,
+          "calls": 2219,
+          "insn_median": 6853165,
+          "insn_min": 6847484,
+          "insn_max": 6963776
+        },
+        {
+          "ps": "ML-KEM-1024",
+          "op": "check_ek",
+          "stack_bytes": 0,
+          "calls": 10,
+          "insn_median": 10801,
+          "insn_min": 10761,
+          "insn_max": 10801
+        },
+        {
+          "ps": "ML-KEM-1024",
+          "op": "check_dk",
+          "stack_bytes": 368,
+          "calls": 10,
+          "insn_median": 680748,
+          "insn_min": 680708,
+          "insn_max": 680748
+        }
+      ],
+      "code_size": {
+        "firmware": {
+          "flash": 1858,
+          "ram": 21104
+        },
+        "fwlib_common": {
+          "flash": 1956,
+          "ram": 0
+        },
+        "fwlib_rec_1024": {
+          "flash": 2960,
+          "ram": 0
+        },
+        "fwlib_rec_512": {
+          "flash": 3138,
+          "ram": 0
+        },
+        "fwlib_rec_768": {
+          "flash": 2948,
+          "ram": 0
+        },
+        "libc": {
+          "flash": 788,
+          "ram": 0
+        }
+      },
+      "file_time": "2026-12-13 08:56 UTC"
+    },
+    "balanced": {
+      "mode": "balanced",
+      "info": "mlkem-fw; mode=balanced; link=batch; compiler=gcc 13.2.1 20231009; cflags=-mcpu=cortex-m4 -mthumb -mfloat-abi=soft -Os -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Werror -ffunction-sections -fdata-sections -fstack-usage; ticks=SysTick at 25 MHz under QEMU -icount (instruction count)",
+      "where": "QEMU mps2-an386",
+      "link": "batch",
+      "icount": true,
+      "ticks_per_insn": 0.0249975,
+      "stack_baseline_bytes": 64,
+      "vectors": {
+        "total": 10830,
+        "passed": 10830,
+        "failed": 0,
+        "harness": 60,
+        "sample_every": 1
+      },
+      "elapsed_s": 16.9,
+      "results": [
+        {
+          "ps": "ML-KEM-512",
+          "op": "keygen",
+          "stack_bytes": 960,
+          "calls": 1320,
+          "insn_median": 1733773,
+          "insn_min": 1731333,
+          "insn_max": 1791139
+        },
+        {
+          "ps": "ML-KEM-512",
+          "op": "encaps",
+          "stack_bytes": 1872,
+          "calls": 1184,
+          "insn_median": 1800620,
+          "insn_min": 1798219,
+          "insn_max": 1858025
+        },
+        {
+          "ps": "ML-KEM-512",
+          "op": "decaps",
+          "stack_bytes": 1976,
+          "calls": 2217,
+          "insn_median": 2258385,
+          "insn_min": 2255945,
+          "insn_max": 2315751
+        },
+        {
+          "ps": "ML-KEM-512",
+          "op": "check_ek",
+          "stack_bytes": 0,
+          "calls": 10,
+          "insn_median": 5400,
+          "insn_min": 5400,
+          "insn_max": 5440
+        },
+        {
+          "ps": "ML-KEM-512",
+          "op": "check_dk",
+          "stack_bytes": 368,
+          "calls": 10,
+          "insn_median": 341794,
+          "insn_min": 341754,
+          "insn_max": 341794
+        },
+        {
+          "ps": "ML-KEM-768",
+          "op": "keygen",
+          "stack_bytes": 968,
+          "calls": 1321,
+          "insn_median": 2800040,
+          "insn_min": 2795799,
+          "insn_max": 2909930
+        },
+        {
+          "ps": "ML-KEM-768",
+          "op": "encaps",
+          "stack_bytes": 2256,
+          "calls": 1184,
+          "insn_median": 3014421,
+          "insn_min": 3010141,
+          "insn_max": 3125832
+        },
+        {
+          "ps": "ML-KEM-768",
+          "op": "decaps",
+          "stack_bytes": 2360,
+          "calls": 2218,
+          "insn_median": 3677647,
+          "insn_min": 3673407,
+          "insn_max": 3789098
+        },
+        {
+          "ps": "ML-KEM-768",
+          "op": "check_ek",
+          "stack_bytes": 0,
+          "calls": 10,
+          "insn_median": 8080,
+          "insn_min": 8080,
+          "insn_max": 8120
+        },
+        {
+          "ps": "ML-KEM-768",
+          "op": "check_dk",
+          "stack_bytes": 368,
+          "calls": 10,
+          "insn_median": 511251,
+          "insn_min": 511251,
+          "insn_max": 511291
+        },
+        {
+          "ps": "ML-KEM-1024",
+          "op": "keygen",
+          "stack_bytes": 968,
+          "calls": 1322,
+          "insn_median": 4474027,
+          "insn_min": 4467766,
+          "insn_max": 4584858
+        },
+        {
+          "ps": "ML-KEM-1024",
+          "op": "encaps",
+          "stack_bytes": 2640,
+          "calls": 1184,
+          "insn_median": 4724952,
+          "insn_min": 4718751,
+          "insn_max": 4836163
+        },
+        {
+          "ps": "ML-KEM-1024",
+          "op": "decaps",
+          "stack_bytes": 2744,
+          "calls": 2219,
+          "insn_median": 5601440,
+          "insn_min": 5595239,
+          "insn_max": 5712531
+        },
+        {
+          "ps": "ML-KEM-1024",
+          "op": "check_ek",
+          "stack_bytes": 0,
+          "calls": 10,
+          "insn_median": 10801,
+          "insn_min": 10761,
+          "insn_max": 10801
+        },
+        {
+          "ps": "ML-KEM-1024",
+          "op": "check_dk",
+          "stack_bytes": 368,
+          "calls": 10,
+          "insn_median": 680748,
+          "insn_min": 680748,
+          "insn_max": 680748
+        }
+      ],
+      "code_size": {
+        "firmware": {
+          "flash": 1857,
+          "ram": 21104
+        },
+        "fwlib_bal_1024": {
+          "flash": 2912,
+          "ram": 0
+        },
+        "fwlib_bal_512": {
+          "flash": 3068,
+          "ram": 0
+        },
+        "fwlib_bal_768": {
+          "flash": 2902,
+          "ram": 0
+        },
+        "fwlib_common": {
+          "flash": 1956,
+          "ram": 0
+        },
+        "libc": {
+          "flash": 788,
+          "ram": 0
+        }
+      },
+      "file_time": "2026-12-13 08:57 UTC"
+    },
+    "secure": {
+      "mode": "secure",
+      "info": "mlkem-fw; mode=secure; link=batch; compiler=gcc 13.2.1 20231009; cflags=-mcpu=cortex-m4 -mthumb -mfloat-abi=soft -Os -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Werror -ffunction-sections -fdata-sections -fstack-usage; ticks=SysTick at 25 MHz under QEMU -icount (instruction count)",
+      "where": "QEMU mps2-an386",
+      "link": "batch",
+      "icount": true,
+      "ticks_per_insn": 0.0250025,
+      "stack_baseline_bytes": 64,
+      "vectors": {
+        "total": 10830,
+        "passed": 10830,
+        "failed": 0,
+        "harness": 60,
+        "sample_every": 1
+      },
+      "elapsed_s": 39.1,
+      "results": [
+        {
+          "ps": "ML-KEM-512",
+          "op": "keygen",
+          "stack_bytes": 1784,
+          "calls": 1320,
+          "insn_median": 11584401,
+          "insn_min": 11573642,
+          "insn_max": 11869213
+        },
+        {
+          "ps": "ML-KEM-512",
+          "op": "encaps",
+          "stack_bytes": 1624,
+          "calls": 1184,
+          "insn_median": 4548785,
+          "insn_min": 4544425,
+          "insn_max": 4662693
+        },
+        {
+          "ps": "ML-KEM-512",
+          "op": "decaps",
+          "stack_bytes": 1680,
+          "calls": 2217,
+          "insn_median": 5219958,
+          "insn_min": 5215518,
+          "insn_max": 5333866
+        },
+        {
+          "ps": "ML-KEM-512",
+          "op": "check_ek",
+          "stack_bytes": 0,
+          "calls": 10,
+          "insn_median": 5399,
+          "insn_min": 5399,
+          "insn_max": 5439
+        },
+        {
+          "ps": "ML-KEM-512",
+          "op": "check_dk",
+          "stack_bytes": 368,
+          "calls": 10,
+          "insn_median": 341725,
+          "insn_min": 341685,
+          "insn_max": 341725
+        },
+        {
+          "ps": "ML-KEM-768",
+          "op": "keygen",
+          "stack_bytes": 1784,
+          "calls": 1321,
+          "insn_median": 18633256,
+          "insn_min": 18613858,
+          "insn_max": 19181841
+        },
+        {
+          "ps": "ML-KEM-768",
+          "op": "encaps",
+          "stack_bytes": 1624,
+          "calls": 1184,
+          "insn_median": 7372542,
+          "insn_min": 7364823,
+          "insn_max": 7594320
+        },
+        {
+          "ps": "ML-KEM-768",
+          "op": "decaps",
+          "stack_bytes": 1680,
+          "calls": 2218,
+          "insn_median": 8325847,
+          "insn_min": 8318088,
+          "insn_max": 8547705
+        },
+        {
+          "ps": "ML-KEM-768",
+          "op": "check_ek",
+          "stack_bytes": 0,
+          "calls": 10,
+          "insn_median": 8119,
+          "insn_min": 8079,
+          "insn_max": 8119
+        },
+        {
+          "ps": "ML-KEM-768",
+          "op": "check_dk",
+          "stack_bytes": 368,
+          "calls": 10,
+          "insn_median": 511148,
+          "insn_min": 511148,
+          "insn_max": 511188
+        },
+        {
+          "ps": "ML-KEM-1024",
+          "op": "keygen",
+          "stack_bytes": 1784,
+          "calls": 1322,
+          "insn_median": 29990920,
+          "insn_min": 29962083,
+          "insn_max": 30542945
+        },
+        {
+          "ps": "ML-KEM-1024",
+          "op": "encaps",
+          "stack_bytes": 1624,
+          "calls": 1184,
+          "insn_median": 12035876,
+          "insn_min": 12024557,
+          "insn_max": 12257334
+        },
+        {
+          "ps": "ML-KEM-1024",
+          "op": "decaps",
+          "stack_bytes": 1680,
+          "calls": 2219,
+          "insn_median": 13282791,
+          "insn_min": 13271312,
+          "insn_max": 13503889
+        },
+        {
+          "ps": "ML-KEM-1024",
+          "op": "check_ek",
+          "stack_bytes": 0,
+          "calls": 10,
+          "insn_median": 10778,
+          "insn_min": 10758,
+          "insn_max": 10798
+        },
+        {
+          "ps": "ML-KEM-1024",
+          "op": "check_dk",
+          "stack_bytes": 368,
+          "calls": 10,
+          "insn_median": 680611,
+          "insn_min": 680571,
+          "insn_max": 680611
+        }
+      ],
+      "code_size": {
+        "firmware": {
+          "flash": 1899,
+          "ram": 21112
+        },
+        "fwlib_common": {
+          "flash": 1580,
+          "ram": 0
+        },
+        "fwlib_sec_1024": {
+          "flash": 4346,
+          "ram": 0
+        },
+        "fwlib_sec_512": {
+          "flash": 4508,
+          "ram": 0
+        },
+        "fwlib_sec_768": {
+          "flash": 4348,
+          "ram": 0
+        },
+        "libc": {
+          "flash": 788,
+          "ram": 0
+        }
+      },
+      "file_time": "2026-12-13 08:58 UTC"
+    }
+  }
+}

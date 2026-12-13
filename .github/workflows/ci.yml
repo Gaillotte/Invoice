@@ -1,4 +1,4 @@
-# Builds and tests the ML-KEM library on Linux and on Windows on every push,
+# Builds and tests the post-quantum library on Linux and on Windows on every push,
 # so neither platform drifts. Each job uploads its KPI and test reports.
 name: CI
 
@@ -20,7 +20,7 @@ jobs:
         preset: [linux-gcc, linux-clang]
     defaults:
       run:
-        working-directory: mlkem
+        working-directory: pqc
     steps:
       - uses: actions/checkout@v4
       - name: Install tools
@@ -28,7 +28,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build valgrind clang llvm
       - name: Configure
-        run: cmake --preset ${{ matrix.preset }} -DMLKEM_KPI_ITERS=500
+        run: cmake --preset ${{ matrix.preset }} -DPQC_KPI_ITERS=500
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
       - name: Test (unit, all vectors in 3 builds, KPI budgets, fault simulation, constant time)
@@ -39,10 +39,10 @@ jobs:
         with:
           name: reports-${{ matrix.preset }}
           path: |
-            mlkem/build/${{ matrix.preset }}/KPI.md
-            mlkem/build/${{ matrix.preset }}/kpi.json
-            mlkem/build/${{ matrix.preset }}/vectors_*.md
-            mlkem/build/${{ matrix.preset }}/fault_sim_*.md
+            pqc/build/${{ matrix.preset }}/KPI.md
+            pqc/build/${{ matrix.preset }}/kpi.json
+            pqc/build/${{ matrix.preset }}/vectors_*.md
+            pqc/build/${{ matrix.preset }}/fault_sim_*.md
           if-no-files-found: ignore
 
   qemu:
@@ -54,7 +54,7 @@ jobs:
         os: [ubuntu-24.04, windows-2022]
     defaults:
       run:
-        working-directory: mlkem
+        working-directory: pqc
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -88,8 +88,8 @@ jobs:
         with:
           name: qemu-${{ matrix.os }}
           path: |
-            mlkem/build/m4-qemu/qemu_*.md
-            mlkem/build/m4-qemu/qemu_*.json
+            pqc/build/m4-qemu/qemu_*.md
+            pqc/build/m4-qemu/qemu_*.json
           if-no-files-found: ignore
 
   windows:
@@ -101,7 +101,7 @@ jobs:
         preset: [windows-clang, windows-msvc]
     defaults:
       run:
-        working-directory: mlkem
+        working-directory: pqc
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -118,7 +118,7 @@ jobs:
           clang --version
           llvm-objdump --version
       - name: Configure
-        run: cmake --preset ${{ matrix.preset }} -DMLKEM_KPI_ITERS=500
+        run: cmake --preset ${{ matrix.preset }} -DPQC_KPI_ITERS=500
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
       - name: Test (unit, all vectors in 3 builds, KPI budgets, fault simulation)
@@ -129,8 +129,8 @@ jobs:
         with:
           name: reports-${{ matrix.preset }}
           path: |
-            mlkem/build/${{ matrix.preset }}/KPI.md
-            mlkem/build/${{ matrix.preset }}/kpi.json
-            mlkem/build/${{ matrix.preset }}/vectors_*.md
-            mlkem/build/${{ matrix.preset }}/fault_sim_*.md
+            pqc/build/${{ matrix.preset }}/KPI.md
+            pqc/build/${{ matrix.preset }}/kpi.json
+            pqc/build/${{ matrix.preset }}/vectors_*.md
+            pqc/build/${{ matrix.preset }}/fault_sim_*.md
           if-no-files-found: ignore
