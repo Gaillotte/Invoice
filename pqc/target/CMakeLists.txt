@@ -118,6 +118,51 @@ foreach(mode recompute balanced secure)
   endif()
 endforeach()
 
+# ML-DSA V2 (MLDSA_VERSION=2): the same firmware with the V2 ML-DSA objects
+# (ML-KEM objects shared with recompute / secure); ML-DSA vectors only.
+foreach(mode recompute-v2 secure-v2)
+  if(mode STREQUAL "recompute-v2")
+    set(m rec)
+    set(sec 0)
+  else()
+    set(m sec)
+    set(sec 1)
+  endif()
+  set(objs $<TARGET_OBJECTS:fwlib_common> $<TARGET_OBJECTS:fwlib_mldsa_common>)
+  foreach(ps 512 768 1024)
+    list(APPEND objs $<TARGET_OBJECTS:fwlib_${m}_${ps}>)
+  endforeach()
+  foreach(ps 44 65 87)
+    add_library(fwlib_${m}2_mldsa${ps} OBJECT ${PROJECT_SOURCE_DIR}/src/mldsa/mldsa.c)
+    fw_target(fwlib_${m}2_mldsa${ps})
+    target_compile_definitions(fwlib_${m}2_mldsa${ps} PRIVATE MLDSA_PS=${ps} MLDSA_RECOMPUTE=1
+                               MLDSA_SECURE=${sec} MLDSA_VERSION=2)
+    list(APPEND objs $<TARGET_OBJECTS:fwlib_${m}2_mldsa${ps}>)
+  endforeach()
+  string(REPLACE "-" "_" fw "fw_${mode}")
+  add_executable(${fw} fw_main.c board_mps2.c startup.c ${objs})
+  fw_target(${fw})
+  target_compile_definitions(${fw} PRIVATE FW_MODE="${mode}" FW_CFLAGS="${FW_CFLAGS_STR}"
+                             FW_LINK_BATCH=1 FW_LINK_NAME="batch")
+  set_target_properties(${fw} PROPERTIES SUFFIX ".elf"
+                        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
+                        LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/mps2_an386.ld)
+  target_link_options(${fw} PRIVATE ${FW_CPU} -nostartfiles --specs=nano.specs --specs=nosys.specs
+    -T${CMAKE_CURRENT_SOURCE_DIR}/mps2_an386.ld -Wl,--gc-sections
+    -Wl,-Map=${CMAKE_BINARY_DIR}/${fw}.map -Wl,--print-memory-usage)
+  if(PQC_QEMU)
+    string(REPLACE "-" "_" tname "qemu_mldsa_${mode}")
+    add_test(NAME ${tname}
+      COMMAND Python3::Interpreter -I ${PROJECT_SOURCE_DIR}/tools/qemu_runner.py --alg mldsa
+              --qemu "${PQC_QEMU}" --machine ${PQC_QEMU_MACHINE}
+              --link batch --elf $<TARGET_FILE:${fw}> --map ${CMAKE_BINARY_DIR}/${fw}.map
+              --db "${PQC_MLDSA_DB}" --sample ${PQC_QEMU_SAMPLE}
+              --out-json ${CMAKE_BINARY_DIR}/qemu_mldsa_${mode}.json
+              --out-md ${CMAKE_BINARY_DIR}/qemu_mldsa_${mode}.md)
+    set_tests_properties(${tname} PROPERTIES TIMEOUT 7200 LABELS "qemu;mldsa")
+  endif()
+endforeach()
+
 if(NOT PQC_QEMU)
   message(STATUS "qemu-system-arm not found: firmware is built, QEMU tests are skipped")
 endif()

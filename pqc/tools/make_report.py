@@ -57,6 +57,10 @@ def main():
     ap.add_argument("--mldsa-ct-check")
     ap.add_argument("--mldsa-ct-sanity")
     ap.add_argument("--mldsa-ct-check-secure")
+    ap.add_argument("--mldsa-v2-run-vectors", nargs=2, metavar=("REC2", "SEC2"))
+    ap.add_argument("--mldsa-v2-fault-sim", nargs=2, metavar=("BASELINE", "SECURE"))
+    ap.add_argument("--mldsa-v2-ct-check")
+    ap.add_argument("--mldsa-v2-ct-check-secure")
     ap.add_argument("--mldsa-db")
     ap.add_argument("--mldsa-accumulated", default="100")
     a = ap.parse_args()
@@ -82,13 +86,17 @@ def main():
         dsa = None
         if a.mldsa_unit_tests and a.mldsa_run_vectors and a.mldsa_db:
             dsa = {"unit": run([a.mldsa_unit_tests]), "vec": {}, "fsim": {}}
-            for mode, exe in zip(("rec", "bal", "sec"), a.mldsa_run_vectors):
+            runs = list(zip(("rec", "bal", "sec"), a.mldsa_run_vectors)) + \
+                list(zip(("rec2", "sec2"), a.mldsa_v2_run_vectors or ()))
+            for mode, exe in runs:
                 md = os.path.join(tmp, "dsa_" + mode + ".md")
-                acc = a.mldsa_accumulated if mode == "rec" else "100"
+                acc = a.mldsa_accumulated if mode in ("rec", "rec2") else "100"
                 r = run([exe, "--db", a.mldsa_db, "--accumulated", acc, "--out", md])
                 dsa["vec"][mode] = (r.returncode, r.stderr.strip(), open(md, encoding="utf-8").read()
                                     if os.path.exists(md) else r.stdout + r.stderr)
-            for kind, exe in zip(("baseline", "secure"), a.mldsa_fault_sim or ()):
+            fruns = list(zip(("baseline", "secure"), a.mldsa_fault_sim or ())) + \
+                list(zip(("baseline-v2", "secure-v2"), a.mldsa_v2_fault_sim or ()))
+            for kind, exe in fruns:
                 md = os.path.join(tmp, "dfs_" + kind + ".md")
                 r = run([exe, "--out", md])
                 dsa["fsim"][kind] = (r.returncode, open(md, encoding="utf-8").read()
@@ -109,7 +117,9 @@ def main():
             ct_errs, cts_errs)
         dct = {}
         for key, exe, strict in (("lib", a.mldsa_ct_check, True), ("sanity", a.mldsa_ct_sanity, False),
-                                 ("sec", a.mldsa_ct_check_secure, True)):
+                                 ("sec", a.mldsa_ct_check_secure, True),
+                                 ("v2", a.mldsa_v2_ct_check, True),
+                                 ("sec2", a.mldsa_v2_ct_check_secure, True)):
             if exe:
                 r = run([a.valgrind, "-q"] + (["--error-exitcode=1"] if strict else []) + [exe])
                 dct[key] = len(CT_PATTERN.findall(r.stderr))
@@ -151,9 +161,11 @@ def main():
     w("# Low-memory ML-KEM and ML-DSA: test report\n")
     if dsa:
         dl = dsa["unit"].stdout.strip().splitlines()
-        w("**ML-DSA: %s.** %s; %s; %s. Unit tests: %s. See [ML-DSA](#ml-dsa).\n"
-          % ("PASS" if dsa_ok else "FAIL", dsa["vec"]["rec"][1], dsa["vec"]["bal"][1],
-             dsa["vec"]["sec"][1], dl[-1] if dl else "no output"))
+        w("**ML-DSA: %s.** %s. Unit tests: %s. See [ML-DSA](#ml-dsa).\n"
+          % ("PASS" if dsa_ok else "FAIL",
+             "; ".join(dsa["vec"][m][1] for m in ("rec", "bal", "sec", "rec2", "sec2")
+                       if m in dsa["vec"]),
+             dl[-1] if dl else "no output"))
     w("**ML-KEM: %s.** %s; %s; %s. Unit tests: %s. Fault simulation: %s. Constant-time check: %s.\n"
       % (verdict, vec["rec"][1], vec["bal"][1], vec["sec"][1], unit_line,
          "as expected in both builds" if all(f[0] == 0 for f in fsim.values()) else "**unexpected results**",
@@ -237,25 +249,29 @@ def main():
         w("## ML-DSA\n")
         w("The ML-DSA part implements the design document \"Low-memory ML-DSA in C for embedded "
           "devices\" (`docs/mldsa-design.md`), in the same three builds (`MLDSA_RECOMPUTE`, "
-          "`MLDSA_SECURE`). Database: %d vectors from `%s`. The recompute run also checks %s CCTV "
-          "accumulated iterations per parameter set (100 for the other builds).\n"
+          "`MLDSA_SECURE`), plus the two V2 builds (`MLDSA_VERSION=2`: recompute-v2 and "
+          "secure-v2, lower signing RAM, same outputs). Database: %d vectors from `%s`. The "
+          "recompute and recompute-v2 runs also check %s CCTV accumulated iterations per "
+          "parameter set (100 for the other builds).\n"
           % (dsa_total, os.path.basename(a.mldsa_db), a.mldsa_accumulated))
         w("### ML-DSA unit tests\n")
         w("```")
         w(dsa["unit"].stdout.rstrip())
         w("```\n")
-        for mode in ("rec", "bal", "sec"):
+        for mode in ("rec", "bal", "sec", "rec2", "sec2"):
+            if mode not in dsa["vec"]:
+                continue
             w(re.sub(r"^#", "###", dsa["vec"][mode][2].rstrip(), flags=re.M) + "\n")
         if dsa["fsim"]:
             w("### ML-DSA fault-injection simulation\n")
             w("Eight faults in ML-DSA-65 (`tests/fault_sim_mldsa.c`): exploited in the baseline "
-              "build, detected in the secure build.\n")
-            for kind in ("baseline", "secure"):
+              "build, detected in the secure build, for V1 and V2.\n")
+            for kind in ("baseline", "secure", "baseline-v2", "secure-v2"):
                 if kind in dsa["fsim"]:
-                    w("#### %s build\n" % kind.capitalize())
+                    w("#### %s build\n" % (kind[0].upper() + kind[1:]))
                     w(re.sub(r"^#", "####", dsa["fsim"][kind][1].rstrip(), flags=re.M) + "\n")
         qdir = os.path.join(man["source_dir"], "build", "m4-qemu")
-        for mode in ("recompute", "balanced", "secure"):
+        for mode in ("recompute", "balanced", "secure", "recompute-v2", "secure-v2"):
             q = os.path.join(qdir, "qemu_mldsa_%s.md" % mode)
             if os.path.exists(q):
                 w(re.sub(r"^#", "###", open(q, encoding="utf-8").read().rstrip(), flags=re.M) + "\n")
@@ -267,6 +283,8 @@ def main():
         w("| Library as shipped | %s |" % dct.get("lib", "n/a"))
         w("| Negative control: no declassification | %s |" % dct.get("sanity", "n/a"))
         w("| Secure build (`MLDSA_SECURE=1`) | %s |" % dct.get("sec", "n/a"))
+        w("| V2 build (`MLDSA_VERSION=2`) | %s |" % dct.get("v2", "n/a"))
+        w("| V2 secure build | %s |" % dct.get("sec2", "n/a"))
         w("")
         w("The negative control must report errors (the public rejection decisions depend on "
           "secrets until declassified). ML-DSA KPIs are in the ML-DSA section of "

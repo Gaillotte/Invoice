@@ -129,10 +129,10 @@ ctest --preset windows-clang
 The last command should end with:
 
 ```text
-100% tests passed, 0 tests failed out of 13
+100% tests passed, 0 tests failed out of 17
 ```
 
-The 13 tests are, for ML-KEM, `unit_tests`, `vectors_recompute`, `vectors_balanced`, `vectors_secure`, `fault_sim_baseline`, `fault_sim_secure`; for ML-DSA, `unit_tests_mldsa`, `mldsa_vectors_recompute`, `mldsa_vectors_balanced`, `mldsa_vectors_secure`, `fault_sim_mldsa_baseline`, `fault_sim_mldsa_secure`; and `kpi_budgets`. The constant-time check needs Valgrind, which does not run on Windows; see section 6.1.
+The 17 tests are, for ML-KEM, `unit_tests`, `vectors_recompute`, `vectors_balanced`, `vectors_secure`, `fault_sim_baseline`, `fault_sim_secure`; for ML-DSA, `unit_tests_mldsa`, `mldsa_vectors_recompute`, `mldsa_vectors_balanced`, `mldsa_vectors_secure`, `fault_sim_mldsa_baseline`, `fault_sim_mldsa_secure` and the same four for the V2 build (`mldsa_vectors_recompute_v2`, `mldsa_vectors_secure_v2`, `fault_sim_mldsa_v2_baseline`, `fault_sim_mldsa_v2_secure`); and `kpi_budgets`. The constant-time check needs Valgrind, which does not run on Windows; see section 6.1.
 
 ## 4.5 Building with Microsoft's compiler (optional)
 
@@ -156,7 +156,7 @@ cmake --build --preset m4-qemu
 ctest --preset m4-qemu
 ```
 
-Expected result: `100% tests passed, 0 tests failed out of 4` (two memory modes, each in batch and serial-link mode).
+Expected result: `100% tests passed, 0 tests failed out of 11` (ML-KEM in three builds in batch and serial-link mode, ML-DSA in three V1 builds and two V2 builds).
 
 # 5. Linux
 
@@ -188,7 +188,7 @@ make PRESET=linux-clang test
 make qemu              # Cortex-M4 under QEMU, if the Arm tools are installed
 ```
 
-`make` is only a shortcut for the CMake commands. On Linux the host run has 19 tests: the 13 that also run on Windows (unit tests, vectors in three builds and fault simulation for each algorithm, and the KPI budgets) plus six constant-time checks, `ct_check*` and `ct_sanity*`. The `ct_sanity` programs are deliberately leaky and must be caught, which proves the check works.
+`make` is only a shortcut for the CMake commands. On Linux the host run has 25 tests: the 17 that also run on Windows (unit tests, vectors and fault simulation for each algorithm and build, including the two ML-DSA V2 builds, and the KPI budgets) plus eight constant-time checks, `ct_check*` and `ct_sanity*`. The `ct_sanity` programs are deliberately leaky and must be caught, which proves the check works.
 
 # 6. Optional components
 
@@ -218,8 +218,8 @@ To run the vectors on hardware you need the Arm GNU Toolchain (section 4.1 with 
 
 | Check | Command | Expected |
 | --- | --- | --- |
-| Host build | `ctest --preset <preset>` | `100% tests passed` (13 tests on Windows, 19 on Linux) |
-| Cortex-M4 | `ctest --preset m4-qemu` | `100% tests passed, 0 tests failed out of 9` |
+| Host build | `ctest --preset <preset>` | `100% tests passed` (17 tests on Windows, 25 on Linux) |
+| Cortex-M4 | `ctest --preset m4-qemu` | `100% tests passed, 0 tests failed out of 11` |
 | Reports | `cmake --build --preset <preset> --target report` | `report/REPORT.md` says PASS; `report/KPI.md` says the budgets are met |
 
 # 8. Troubleshooting

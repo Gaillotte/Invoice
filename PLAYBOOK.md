@@ -791,3 +791,14 @@ The plan for this pass is `PLAN-MLDSA.md`. Its recommendations were all taken: o
 | KPI on the CCTV benchmark messages | Messages stored in the database; the KPI signs varying generated messages | Same purpose (varying attempt counts), simpler benchmark |
 | Design review before code | Skipped | The request was to implement the whole plan in one go |
 
+
+### 17.5 A second implementation behind a compile-time switch (ML-DSA V2)
+
+After the first release, the RAM of signing was reduced further without touching the default: `MLDSA_VERSION=2` selects a second implementation in the same source file, and V1 stays the default, unchanged.
+
+- **Keep the old version as the reference.** Both versions must give byte-identical outputs, so V1 is the oracle for V2: every vector, the 10,000-iteration accumulated hash and the QEMU run pass on both.
+- **Make every version a first-class build.** V2 got its own libraries (`pqc_v2`, `pqc_v2_secure`), vector, fault, constant-time and QEMU tests, KPI modes (`recompute-v2`, `secure-v2`), budgets and a V1-against-V2 table in the KPI report. A version that is not in CI rots.
+- **Refuse combinations that make no sense.** V2 with balanced mode (which spends RAM to save time) is an `#error`, not a silent fallback.
+- **Re-check every countermeasure the change touches.** Replacing the NTT products with coefficient-wise products silently dropped the shuffling of those products in the secure build; it was found while writing the catalog section and restored. Masked stores replaced a bitmap, so the constant-time check had to cover the new write pattern.
+- **Measure the price on the target, not only on the host.** On the host V2 signs 10 to 25% slower; on the Cortex-M4 the median ranges from +6% (ML-DSA-87) to +38% (ML-DSA-44). Report both and let the user choose.
+- **Order of work:** code under `#if` → host tests on gcc and clang → CMake targets and tests → firmware and QEMU → KPI and report scripts → budgets → design-document chapter, manuals, catalog, slides → CI.

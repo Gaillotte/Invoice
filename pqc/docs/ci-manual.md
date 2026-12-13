@@ -55,7 +55,7 @@ The six runs start together, so the whole pipeline takes about as long as its sl
    linux               windows               qemu
  (gcc, clang)      (clang, msvc)     (ubuntu, windows)
      |                   |                    |
- 19 tests each      13 tests each       9 tests each
+ 25 tests each      17 tests each      11 tests each
      |                   |                    |
  artifacts          artifacts            artifacts
 ```
@@ -70,7 +70,7 @@ All steps run in the `pqc` folder.
 | Install tools | `apt-get install -y ninja-build valgrind clang llvm` | Ninja, Valgrind for the constant-time check, clang and llvm-objdump for the Cortex-M4 figures. gcc, CMake and Python come with the runner |
 | Configure | `cmake --preset <preset> -DPQC_KPI_ITERS=500` (linux-gcc adds `-DPQC_MLDSA_ACCUMULATED=10000`) | Configures the build. Fewer timed calls than the default 2000 keep the job short; the gcc job runs the full 10,000-iteration CCTV accumulated test for ML-DSA |
 | Build | `cmake --build --preset <preset>` | Builds with warnings as errors |
-| Test | `ctest --preset <preset>` | ML-KEM: `unit_tests`, `vectors_recompute`, `vectors_balanced`, `vectors_secure`, `fault_sim_baseline`, `fault_sim_secure`, `ct_check`, `ct_sanity`, `ct_check_secure`. ML-DSA: `unit_tests_mldsa`, `mldsa_vectors_recompute`, `mldsa_vectors_balanced`, `mldsa_vectors_secure`, `fault_sim_mldsa_baseline`, `fault_sim_mldsa_secure`, `ct_check_mldsa`, `ct_sanity_mldsa`, `ct_check_mldsa_secure`. Both: `kpi_budgets` |
+| Test | `ctest --preset <preset>` | ML-KEM: `unit_tests`, `vectors_recompute`, `vectors_balanced`, `vectors_secure`, `fault_sim_baseline`, `fault_sim_secure`, `ct_check`, `ct_sanity`, `ct_check_secure`. ML-DSA: `unit_tests_mldsa`, `mldsa_vectors_recompute`, `mldsa_vectors_balanced`, `mldsa_vectors_secure`, `fault_sim_mldsa_baseline`, `fault_sim_mldsa_secure`, `ct_check_mldsa`, `ct_sanity_mldsa`, `ct_check_mldsa_secure`. ML-DSA V2 (`MLDSA_VERSION=2`): `mldsa_vectors_recompute_v2`, `mldsa_vectors_secure_v2`, `fault_sim_mldsa_v2_baseline`, `fault_sim_mldsa_v2_secure`, `ct_check_mldsa_v2`, `ct_check_mldsa_v2_secure`. Both: `kpi_budgets` |
 | Upload reports | `actions/upload-artifact@v4` | Runs even after a failure (`if: always()`) |
 
 ## 3.2 Job `windows`
@@ -82,7 +82,7 @@ All steps run in the `pqc` folder.
 | Developer environment | `ilammy/msvc-dev-cmd@v1` | Sets the Visual Studio variables (`INCLUDE`, `LIB`, `PATH`) that `cl` and clang need for headers, libraries and the linker |
 | Install Ninja | `choco install ninja` | |
 | Tool versions | `cmake`, `ninja`, `clang`, `llvm-objdump --version` | Records the versions in the log, to explain a future change in results |
-| Configure, Build, Test | Same as Linux | The Linux tests without the six constant-time tests: Valgrind does not exist on Windows |
+| Configure, Build, Test | Same as Linux | The Linux tests without the eight constant-time tests: Valgrind does not exist on Windows |
 | Upload reports | `actions/upload-artifact@v4` | |
 
 ## 3.3 Job `qemu`
@@ -95,7 +95,7 @@ All steps run in the `pqc` folder.
 | Tool versions | `arm-none-eabi-gcc --version`, `qemu-system-arm --version` | Recorded in the log |
 | Configure | `cmake --preset m4-qemu` | Cross-compiling configuration (`cmake/arm-none-eabi.cmake`) |
 | Build firmware | `cmake --build --preset m4-qemu` | Six firmware images, each containing both algorithms: three modes (recompute, balanced, secure), each with batch and UART link |
-| Run every vector | `ctest --preset m4-qemu` | `qemu_recompute`, `qemu_balanced`, `qemu_secure` (all 10,830 ML-KEM vectors), `qemu_*_uart` (every 100th ML-KEM vector over the UART), `qemu_mldsa_recompute`, `qemu_mldsa_balanced`, `qemu_mldsa_secure` (all 4,273 ML-DSA vectors) |
+| Run every vector | `ctest --preset m4-qemu` | `qemu_recompute`, `qemu_balanced`, `qemu_secure` (all 10,830 ML-KEM vectors), `qemu_*_uart` (every 100th ML-KEM vector over the UART), `qemu_mldsa_recompute`, `qemu_mldsa_balanced`, `qemu_mldsa_secure`, `qemu_mldsa_recompute_v2`, `qemu_mldsa_secure_v2` (all 4,273 ML-DSA vectors, V1 and V2 firmware) |
 | Upload reports | `actions/upload-artifact@v4` | |
 
 # 4. What makes a run fail

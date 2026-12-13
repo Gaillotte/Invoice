@@ -107,42 +107,58 @@ set(PQC_MLKEM_SETS 512 768 1024)
 set(PQC_MLKEM_K_512 2)
 set(PQC_MLKEM_K_768 3)
 set(PQC_MLKEM_K_1024 4)
-foreach(mode rec bal sec)
+# rec2 and sec2 are the ML-DSA V2 builds (MLDSA_VERSION=2: lower signing
+# stack, byte-identical output); their ML-KEM part is the rec / sec objects.
+foreach(mode rec bal sec rec2 sec2)
   set(objs $<TARGET_OBJECTS:pqc_common> $<TARGET_OBJECTS:mlkem_arith>)
+  set(r 1)
+  set(sec 0)
+  set(ver 1)
+  set(kmode ${mode})
+  if(mode STREQUAL "bal")
+    set(r 0)
+  elseif(mode STREQUAL "sec")
+    set(sec 1)
+  elseif(mode STREQUAL "rec2")
+    set(ver 2)
+    set(kmode rec)
+  elseif(mode STREQUAL "sec2")
+    set(sec 1)
+    set(ver 2)
+    set(kmode sec)
+  endif()
   foreach(ps ${PQC_MLKEM_SETS})
-    add_library(mlkem${ps}_${mode} OBJECT src/mlkem/mlkem.c)
-    pqc_target(mlkem${ps}_${mode})
-    set(r 1)
-    set(sec 0)
-    if(mode STREQUAL "bal")
-      set(r 0)
-    elseif(mode STREQUAL "sec")
-      set(sec 1)
+    if(ver EQUAL 1)
+      add_library(mlkem${ps}_${mode} OBJECT src/mlkem/mlkem.c)
+      pqc_target(mlkem${ps}_${mode})
+      target_compile_definitions(mlkem${ps}_${mode} PRIVATE MLKEM_K=${PQC_MLKEM_K_${ps}}
+                                 MLKEM_RECOMPUTE_R=${r} MLKEM_SECURE=${sec})
     endif()
-    target_compile_definitions(mlkem${ps}_${mode} PRIVATE MLKEM_K=${PQC_MLKEM_K_${ps}}
-                               MLKEM_RECOMPUTE_R=${r} MLKEM_SECURE=${sec})
-    list(APPEND objs $<TARGET_OBJECTS:mlkem${ps}_${mode}>)
+    list(APPEND objs $<TARGET_OBJECTS:mlkem${ps}_${kmode}>)
   endforeach()
   list(APPEND objs $<TARGET_OBJECTS:mldsa_shared>)
   foreach(ps ${PQC_MLDSA_SETS})
     add_library(mldsa${ps}_${mode} OBJECT src/mldsa/mldsa.c)
     pqc_target(mldsa${ps}_${mode})
     target_compile_definitions(mldsa${ps}_${mode} PRIVATE MLDSA_PS=${ps}
-                               MLDSA_RECOMPUTE=${r} MLDSA_SECURE=${sec})
+                               MLDSA_RECOMPUTE=${r} MLDSA_SECURE=${sec} MLDSA_VERSION=${ver})
     list(APPEND objs $<TARGET_OBJECTS:mldsa${ps}_${mode}>)
   endforeach()
   set(PQC_OBJS_${mode} ${objs})
 endforeach()
 
-# The libraries: pqc (default), pqc_balanced and pqc_secure. The old names
-# mlkem, mlkem_balanced and mlkem_secure are kept as aliases.
+# The libraries: pqc (default), pqc_balanced and pqc_secure, with ML-DSA V1;
+# pqc_v2 and pqc_v2_secure, the same with ML-DSA V2. The old names mlkem,
+# mlkem_balanced and mlkem_secure are kept as aliases.
 add_library(pqc STATIC ${PQC_OBJS_rec})
 add_library(pqc_balanced STATIC ${PQC_OBJS_bal})
 add_library(pqc_secure STATIC ${PQC_OBJS_sec})
+add_library(pqc_v2 STATIC ${PQC_OBJS_rec2})
+add_library(pqc_v2_secure STATIC ${PQC_OBJS_sec2})
 add_library(mlkem ALIAS pqc)
 add_library(mlkem_balanced ALIAS pqc_balanced)
 add_library(mlkem_secure ALIAS pqc_secure)
-foreach(l pqc pqc_balanced pqc_secure)
+foreach(l pqc pqc_balanced pqc_secure pqc_v2 pqc_v2_secure)
   set_target_properties(${l} PROPERTIES LINKER_LANGUAGE C)
   target_include_directories(${l} PUBLIC include)
 endforeach()
@@ -203,7 +219,9 @@ add_executable(unit_tests_mldsa tests/unit_tests_mldsa.c $<TARGET_OBJECTS:pqc_co
 pqc_target(unit_tests_mldsa)
 
 foreach(variant "run_vectors_mldsa;pqc;recompute" "run_vectors_mldsa_balanced;pqc_balanced;balanced"
-                "run_vectors_mldsa_secure;pqc_secure;secure")
+                "run_vectors_mldsa_secure;pqc_secure;secure"
+                "run_vectors_mldsa_v2;pqc_v2;recompute-v2"
+                "run_vectors_mldsa_v2_secure;pqc_v2_secure;secure-v2")
   list(GET variant 0 exe)
   list(GET variant 1 lib)
   list(GET variant 2 mode)
@@ -211,7 +229,7 @@ foreach(variant "run_vectors_mldsa;pqc;recompute" "run_vectors_mldsa_balanced;pq
   pqc_target(${exe})
   target_compile_definitions(${exe} PRIVATE MODE_NAME="${mode}")
   target_link_libraries(${exe} PRIVATE ${lib} pqc_sqlite pqc_testplat)
-  if(lib STREQUAL "pqc_secure")
+  if(lib MATCHES "secure$")
     target_link_libraries(${exe} PRIVATE pqc_test_hooks)
   endif()
 endforeach()
@@ -239,7 +257,9 @@ foreach(variant "run_vectors;pqc;recompute" "run_vectors_balanced;pqc_balanced;b
 endforeach()
 
 foreach(variant "kpi_bench_mldsa;pqc;recompute" "kpi_bench_mldsa_balanced;pqc_balanced;balanced"
-                "kpi_bench_mldsa_secure;pqc_secure;secure")
+                "kpi_bench_mldsa_secure;pqc_secure;secure"
+                "kpi_bench_mldsa_v2;pqc_v2;recompute-v2"
+                "kpi_bench_mldsa_v2_secure;pqc_v2_secure;secure-v2")
   list(GET variant 0 exe)
   list(GET variant 1 lib)
   list(GET variant 2 mode)
@@ -247,7 +267,7 @@ foreach(variant "kpi_bench_mldsa;pqc;recompute" "kpi_bench_mldsa_balanced;pqc_ba
   pqc_target(${exe})
   target_compile_definitions(${exe} PRIVATE MODE_NAME="${mode}" KPI_CFLAGS="${PQC_CFLAGS_STR}")
   target_link_libraries(${exe} PRIVATE ${lib} pqc_testplat)
-  if(lib STREQUAL "pqc_secure")
+  if(lib MATCHES "secure$")
     target_link_libraries(${exe} PRIVATE pqc_test_hooks)
   endif()
 endforeach()
@@ -267,17 +287,25 @@ foreach(sec 0 1)
   target_compile_definitions(${exe} PRIVATE MLKEM_K=3 MLKEM_SECURE=${sec} MLKEM_FAULT_SIM FS_SECURE=${sec})
 endforeach()
 
-# Fault-injection simulation for ML-DSA-65, same scheme.
-foreach(sec 0 1)
-  if(sec)
-    set(exe fault_sim_mldsa_secure)
+# Fault-injection simulation for ML-DSA-65, same scheme, V1 and V2.
+foreach(ver 1 2)
+  if(ver EQUAL 2)
+    set(vs "_v2")
   else()
-    set(exe fault_sim_mldsa_baseline)
+    set(vs "")
   endif()
-  add_executable(${exe} tests/fault_sim_mldsa.c src/mldsa/mldsa.c tests/hooks.c
-                 $<TARGET_OBJECTS:pqc_common> $<TARGET_OBJECTS:mldsa_shared>)
-  pqc_target(${exe})
-  target_compile_definitions(${exe} PRIVATE MLDSA_PS=65 MLDSA_SECURE=${sec} MLDSA_FAULT_SIM FS_SECURE=${sec})
+  foreach(sec 0 1)
+    if(sec)
+      set(exe fault_sim_mldsa${vs}_secure)
+    else()
+      set(exe fault_sim_mldsa${vs}_baseline)
+    endif()
+    add_executable(${exe} tests/fault_sim_mldsa.c src/mldsa/mldsa.c tests/hooks.c
+                   $<TARGET_OBJECTS:pqc_common> $<TARGET_OBJECTS:mldsa_shared>)
+    pqc_target(${exe})
+    target_compile_definitions(${exe} PRIVATE MLDSA_PS=65 MLDSA_SECURE=${sec} MLDSA_VERSION=${ver}
+                               MLDSA_FAULT_SIM FS_SECURE=${sec})
+  endforeach()
 endforeach()
 
 # --------------------------------------------------- constant-time check
@@ -315,8 +343,8 @@ if(PQC_VALGRIND AND PQC_HAVE_MEMCHECK_H AND NOT WIN32)
     target_compile_options(${exe} PRIVATE -g)
     target_compile_definitions(${exe} PRIVATE MLKEM_CT_TEST)
   endforeach()
-  # ML-DSA: same three programs.
-  foreach(kind ct sanity secure)
+  # ML-DSA: same three programs, plus the V2 library and V2 secure build.
+  foreach(kind ct sanity secure ct2 secure2)
     set(objs "")
     foreach(ps ${PQC_MLDSA_SETS})
       add_library(mldsa${ps}_${kind} OBJECT src/mldsa/mldsa.c)
@@ -327,13 +355,22 @@ if(PQC_VALGRIND AND PQC_HAVE_MEMCHECK_H AND NOT WIN32)
         target_compile_definitions(mldsa${ps}_${kind} PRIVATE PQC_CT_NO_DECLASSIFY)
       elseif(kind STREQUAL "secure")
         target_compile_definitions(mldsa${ps}_${kind} PRIVATE MLDSA_SECURE=1)
+      elseif(kind STREQUAL "ct2")
+        target_compile_definitions(mldsa${ps}_${kind} PRIVATE MLDSA_VERSION=2)
+      elseif(kind STREQUAL "secure2")
+        target_compile_definitions(mldsa${ps}_${kind} PRIVATE MLDSA_SECURE=1 MLDSA_VERSION=2)
       endif()
       list(APPEND objs $<TARGET_OBJECTS:mldsa${ps}_${kind}>)
     endforeach()
     if(kind STREQUAL "ct")
       set(exe ct_check_mldsa)
+    elseif(kind STREQUAL "ct2")
+      set(exe ct_check_mldsa_v2)
     elseif(kind STREQUAL "secure")
       set(exe ct_check_mldsa_secure)
+      list(APPEND objs tests/hooks.c)
+    elseif(kind STREQUAL "secure2")
+      set(exe ct_check_mldsa_v2_secure)
       list(APPEND objs tests/hooks.c)
     else()
       set(exe ct_sanity_mldsa)
@@ -364,6 +401,8 @@ foreach(mode rec bal sec)
   foreach(ps ${PQC_MLKEM_SETS})
     string(APPEND _host_objs "    \"${mode}_${ps}\": \"$<JOIN:$<TARGET_OBJECTS:mlkem${ps}_${mode}>,>\",\n")
   endforeach()
+endforeach()
+foreach(mode rec bal sec rec2 sec2)
   foreach(ps ${PQC_MLDSA_SETS})
     string(APPEND _host_objs "    \"mldsa_${mode}_${ps}\": \"$<JOIN:$<TARGET_OBJECTS:mldsa${ps}_${mode}>,>\",\n")
   endforeach()
@@ -384,7 +423,9 @@ file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/kpi_inputs.json" CONTENT "{
   \"bench_mldsa\": {
     \"recompute\": \"$<TARGET_FILE:kpi_bench_mldsa>\",
     \"balanced\": \"$<TARGET_FILE:kpi_bench_mldsa_balanced>\",
-    \"secure\": \"$<TARGET_FILE:kpi_bench_mldsa_secure>\"
+    \"secure\": \"$<TARGET_FILE:kpi_bench_mldsa_secure>\",
+    \"recompute-v2\": \"$<TARGET_FILE:kpi_bench_mldsa_v2>\",
+    \"secure-v2\": \"$<TARGET_FILE:kpi_bench_mldsa_v2_secure>\"
   },
   \"host_objects\": {
 ${_host_objs}    \"mldsa_common\": \"$<JOIN:$<TARGET_OBJECTS:mldsa_shared>,;>\",
@@ -403,7 +444,8 @@ add_custom_target(kpi
   COMMAND ${PQC_KPI_CMD} --out-md "${CMAKE_CURRENT_SOURCE_DIR}/report/KPI.md"
           --out-json "${CMAKE_CURRENT_SOURCE_DIR}/report/kpi.json"
   DEPENDS kpi_bench kpi_bench_balanced kpi_bench_secure kpi_bench_mldsa kpi_bench_mldsa_balanced
-          kpi_bench_mldsa_secure pqc pqc_balanced pqc_secure
+          kpi_bench_mldsa_secure kpi_bench_mldsa_v2 kpi_bench_mldsa_v2_secure
+          pqc pqc_balanced pqc_secure pqc_v2 pqc_v2_secure
   USES_TERMINAL)
 
 # `report`: everything, writes report/REPORT.md (runs `kpi` first).
@@ -413,7 +455,9 @@ if(PQC_CT)
                --ct-sanity $<TARGET_FILE:ct_sanity> --ct-check-secure $<TARGET_FILE:ct_check_secure>
                --mldsa-ct-check $<TARGET_FILE:ct_check_mldsa>
                --mldsa-ct-sanity $<TARGET_FILE:ct_sanity_mldsa>
-               --mldsa-ct-check-secure $<TARGET_FILE:ct_check_mldsa_secure>)
+               --mldsa-ct-check-secure $<TARGET_FILE:ct_check_mldsa_secure>
+               --mldsa-v2-ct-check $<TARGET_FILE:ct_check_mldsa_v2>
+               --mldsa-v2-ct-check-secure $<TARGET_FILE:ct_check_mldsa_v2_secure>)
 endif()
 add_custom_target(report
   COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_report.py"
@@ -429,11 +473,14 @@ add_custom_target(report
           --mldsa-run-vectors $<TARGET_FILE:run_vectors_mldsa> $<TARGET_FILE:run_vectors_mldsa_balanced>
                               $<TARGET_FILE:run_vectors_mldsa_secure>
           --mldsa-fault-sim $<TARGET_FILE:fault_sim_mldsa_baseline> $<TARGET_FILE:fault_sim_mldsa_secure>
+          --mldsa-v2-run-vectors $<TARGET_FILE:run_vectors_mldsa_v2> $<TARGET_FILE:run_vectors_mldsa_v2_secure>
+          --mldsa-v2-fault-sim $<TARGET_FILE:fault_sim_mldsa_v2_baseline> $<TARGET_FILE:fault_sim_mldsa_v2_secure>
           --mldsa-db "${PQC_MLDSA_DB}" --mldsa-accumulated ${PQC_MLDSA_ACCUMULATED}
   DEPENDS kpi unit_tests run_vectors run_vectors_balanced run_vectors_secure
           fault_sim_baseline fault_sim_secure vectors_db
           unit_tests_mldsa run_vectors_mldsa run_vectors_mldsa_balanced run_vectors_mldsa_secure
-          fault_sim_mldsa_baseline fault_sim_mldsa_secure
+          fault_sim_mldsa_baseline fault_sim_mldsa_secure run_vectors_mldsa_v2
+          run_vectors_mldsa_v2_secure fault_sim_mldsa_v2_baseline fault_sim_mldsa_v2_secure
   USES_TERMINAL)
 
 # ------------------------------------------------------------------ CTest
@@ -463,13 +510,23 @@ add_test(NAME mldsa_vectors_balanced COMMAND run_vectors_mldsa_balanced --db "${
          --accumulated 100 --out "${CMAKE_BINARY_DIR}/mldsa_vectors_balanced.md")
 add_test(NAME mldsa_vectors_secure COMMAND run_vectors_mldsa_secure --db "${PQC_MLDSA_DB}"
          --accumulated 100 --out "${CMAKE_BINARY_DIR}/mldsa_vectors_secure.md")
+add_test(NAME mldsa_vectors_recompute_v2 COMMAND run_vectors_mldsa_v2 --db "${PQC_MLDSA_DB}"
+         --accumulated ${PQC_MLDSA_ACCUMULATED} --out "${CMAKE_BINARY_DIR}/mldsa_vectors_recompute-v2.md")
+add_test(NAME mldsa_vectors_secure_v2 COMMAND run_vectors_mldsa_v2_secure --db "${PQC_MLDSA_DB}"
+         --accumulated 100 --out "${CMAKE_BINARY_DIR}/mldsa_vectors_secure-v2.md")
 set_tests_properties(mldsa_vectors_recompute mldsa_vectors_balanced mldsa_vectors_secure
+                     mldsa_vectors_recompute_v2 mldsa_vectors_secure_v2
                      PROPERTIES TIMEOUT 3600 LABELS "vectors;mldsa")
 add_test(NAME fault_sim_mldsa_baseline COMMAND fault_sim_mldsa_baseline
          --out "${CMAKE_BINARY_DIR}/fault_sim_mldsa_baseline.md")
 add_test(NAME fault_sim_mldsa_secure COMMAND fault_sim_mldsa_secure
          --out "${CMAKE_BINARY_DIR}/fault_sim_mldsa_secure.md")
-set_tests_properties(fault_sim_mldsa_baseline fault_sim_mldsa_secure PROPERTIES LABELS "fault;mldsa")
+add_test(NAME fault_sim_mldsa_v2_baseline COMMAND fault_sim_mldsa_v2_baseline
+         --out "${CMAKE_BINARY_DIR}/fault_sim_mldsa_v2_baseline.md")
+add_test(NAME fault_sim_mldsa_v2_secure COMMAND fault_sim_mldsa_v2_secure
+         --out "${CMAKE_BINARY_DIR}/fault_sim_mldsa_v2_secure.md")
+set_tests_properties(fault_sim_mldsa_baseline fault_sim_mldsa_secure fault_sim_mldsa_v2_baseline
+                     fault_sim_mldsa_v2_secure PROPERTIES LABELS "fault;mldsa")
 if(PQC_CT)
   add_test(NAME ct_check COMMAND "${PQC_VALGRIND}" -q --error-exitcode=1 $<TARGET_FILE:ct_check>)
   # Negative control: rho left marked secret, so memcheck must report the
@@ -484,5 +541,8 @@ if(PQC_CT)
   add_test(NAME ct_sanity_mldsa COMMAND "${PQC_VALGRIND}" -q --error-exitcode=1 $<TARGET_FILE:ct_sanity_mldsa>)
   set_tests_properties(ct_sanity_mldsa PROPERTIES WILL_FAIL TRUE)
   add_test(NAME ct_check_mldsa_secure COMMAND "${PQC_VALGRIND}" -q --error-exitcode=1 $<TARGET_FILE:ct_check_mldsa_secure>)
-  set_tests_properties(ct_check_mldsa ct_sanity_mldsa ct_check_mldsa_secure PROPERTIES LABELS "ct;mldsa" TIMEOUT 1800)
+  add_test(NAME ct_check_mldsa_v2 COMMAND "${PQC_VALGRIND}" -q --error-exitcode=1 $<TARGET_FILE:ct_check_mldsa_v2>)
+  add_test(NAME ct_check_mldsa_v2_secure COMMAND "${PQC_VALGRIND}" -q --error-exitcode=1 $<TARGET_FILE:ct_check_mldsa_v2_secure>)
+  set_tests_properties(ct_check_mldsa ct_sanity_mldsa ct_check_mldsa_secure ct_check_mldsa_v2
+                       ct_check_mldsa_v2_secure PROPERTIES LABELS "ct;mldsa" TIMEOUT 1800)
 endif()

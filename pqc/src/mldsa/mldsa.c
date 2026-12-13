@@ -8,6 +8,17 @@
  *                                    generation) on the stack; faster
  *   MLDSA_MAX_ATTEMPTS               signing attempts before giving up
  *   MLDSA_SECURE = 0 (default) or 1  countermeasures (src/mldsa/mldsa_secure.h)
+ *   MLDSA_VERSION = 1 (default) or 2 V2 lowers the signing and key-generation
+ *                                    stack (recompute mode only):
+ *     - c is kept as two 32-byte bit masks instead of NTT(c) (1 KB); the
+ *       z pass rebuilds NTT(c) in the accumulator, which is free there, and
+ *       the second pass computes c s2 and c t0 one coefficient at a time
+ *       (constant time: every product runs over all 256 positions);
+ *     - the hints are written straight into the signature buffer with
+ *       masked stores, instead of a k x 256-bit bitmap;
+ *     - key generation derives its seeds in a separate frame and keeps
+ *       only rho' (rho is read back from sk).
+ *     V1 and V2 give byte-identical keys and signatures.
  *
  * Streaming rules (docs/mldsa-design.pdf):
  *   - the matrix A is never stored: each entry is sampled from SHAKE128 and
@@ -34,6 +45,16 @@
 #endif
 #ifndef MLDSA_MAX_ATTEMPTS
 #define MLDSA_MAX_ATTEMPTS 1000  /* about 4-5 are needed on average */
+#endif
+#ifndef MLDSA_VERSION
+#define MLDSA_VERSION 1
+#endif
+#if MLDSA_VERSION != 1 && MLDSA_VERSION != 2
+#error "MLDSA_VERSION must be 1 or 2"
+#endif
+#define MLDSA_V2 (MLDSA_VERSION == 2)
+#if MLDSA_V2 && !MLDSA_RECOMPUTE
+#error "MLDSA_VERSION=2 needs MLDSA_RECOMPUTE=1: balanced mode keeps w and has no use for V2"
 #endif
 
 #define N MLDSA_N
@@ -375,6 +396,52 @@ static void mul_c(int32_t r[N], const int32_t chat[N])
   mldsa_invntt_tomont(r);
 }
 
+#if MLDSA_V2
+/* c packed as two bit masks (64 bytes): nz = coefficient is not 0, neg =
+ * coefficient is -1. c has only coefficients in {-1, 0, 1}. */
+typedef struct {
+  uint32_t nz[N / 32], neg[N / 32];
+} cpack_t;
+
+static void c_pack(cpack_t *cp, const int32_t c[N])
+{
+  memset(cp, 0, sizeof *cp);
+  for (unsigned n = 0; n < N; n++) {
+    cp->nz[n >> 5] |= ((uint32_t)c[n] & 1u) << (n & 31);
+    cp->neg[n >> 5] |= ((uint32_t)c[n] >> 31) << (n & 31);
+  }
+}
+
+/* (c a)[m] in Z[X]/(X^256 + 1), exactly, for a small polynomial a in the
+ * normal domain. Runs over all 256 coefficients of c whatever their value;
+ * only the loop indices (public) choose the sign of the wrap-around. The
+ * sum starts at coefficient off (random in the secure build, CM-S05). */
+static int32_t c_mul_coef(const cpack_t *cp, const int32_t a[N], unsigned m, unsigned off)
+{
+  int32_t s = 0;
+  for (unsigned k = 0; k < N; k++) {
+    unsigned i = (k + off) & (N - 1), w = i >> 5, b = i & 31;
+    int32_t nz = (int32_t)((cp->nz[w] >> b) & 1), ng = (int32_t)((cp->neg[w] >> b) & 1);
+    int32_t t = (nz - 2 * (nz & ng)) * a[(m - i) & (N - 1)];
+    s += i <= m ? t : -t;
+  }
+  return s;
+}
+
+/* Hint encoding without a bitmap: if bit, h[idx] = n. idx and bit are
+ * secret until the signature is accepted, so every slot is written with a
+ * mask (no secret-dependent address). idx >= OMEGA writes nothing; such an
+ * attempt is rejected by the hint count. */
+static void hint_put(uint8_t *h, uint32_t idx, uint32_t bit, unsigned n)
+{
+  for (unsigned s = 0; s < OMEGA; s++) {
+    uint32_t eq = ct_barrier_u32(((uint32_t)(s ^ idx) - 1) >> 31) & bit;
+    uint8_t m = (uint8_t)(0u - eq);
+    h[s] = (uint8_t)((h[s] & (uint8_t)~m) | ((uint8_t)n & m));
+  }
+}
+#endif
+
 #if MLDSA_CM_VERIFY || MLDSA_CM_PCT
 /* Row i of t1 recomputed from the secret key (A s1 + s2, then Power2Round):
  * acc = t1_i, which is public. tmp is scratch. */
@@ -419,16 +486,47 @@ static int fault_out(uint32_t alarm, uint8_t *o, size_t n)
 #endif
 
 /* ------------------------------------------------------------- KeyGen */
+#if MLDSA_V2
+/* (rho, rho', K) = H(xi || k || l, 128) in its own frame, so the Keccak
+ * state is gone before the matrix product: rho goes to pk and sk, K to sk,
+ * rho' to the caller. */
+static NOINLINE void keygen_seeds(uint8_t pk[PK_BYTES], uint8_t sk[SK_BYTES], uint8_t rhop[64],
+                                  const uint8_t xi[32])
+{
+  uint8_t kl[2] = {K, L};
+  keccak_t k;
+  pqc_keccak_init(&k, SHAKE256_RATE);
+  pqc_keccak_absorb(&k, xi, 32);
+  pqc_keccak_absorb(&k, kl, 2);
+  pqc_keccak_finalize(&k, DS_SHAKE);
+  pqc_keccak_squeeze(&k, sk, 32);
+  PQC_DECLASSIFY(sk, 32); /* rho is public */
+  memcpy(pk, sk, 32);
+  pqc_keccak_squeeze(&k, rhop, 64);
+  pqc_keccak_squeeze(&k, sk + 32, 32);
+  pqc_wipe(&k, sizeof k);
+}
+#endif
+
 static NOINLINE void keygen_core(uint8_t pk[PK_BYTES], uint8_t sk[SK_BYTES], const uint8_t xi[32])
 {
+#if MLDSA_V2
+  uint8_t seeds[64]; /* rho' only: rho is read back from sk */
+  const uint8_t *rho = sk, *rhop = seeds;
+#else
   uint8_t seeds[128]; /* rho (32) | rho' (64) | K (32) */
   uint8_t kl[2] = {K, L};
   keccak_t k;
+  const uint8_t *rho = seeds, *rhop = seeds + 32;
+#endif
   int32_t acc[N], tmp[N];
 #if !MLDSA_RECOMPUTE
   int32_t s1hat[L][N];
 #endif
 
+#if MLDSA_V2
+  keygen_seeds(pk, sk, seeds, xi);
+#else
   pqc_keccak_init(&k, SHAKE256_RATE);
   pqc_keccak_absorb(&k, xi, 32);
   pqc_keccak_absorb(&k, kl, 2);
@@ -439,10 +537,11 @@ static NOINLINE void keygen_core(uint8_t pk[PK_BYTES], uint8_t sk[SK_BYTES], con
   memcpy(pk, seeds, 32);
   memcpy(sk, seeds, 32);
   memcpy(sk + 32, seeds + 96, 32);
+#endif
 
   /* s1 then s2, sampled and packed straight into sk (they are contiguous). */
   for (unsigned r = 0; r < L + K; r++) {
-    rej_bounded(tmp, seeds + 32, r);
+    rej_bounded(tmp, rhop, r);
     uint8_t *p = sk + SK_S1 + (size_t)r * POLY_ETA;
     for (unsigned n = 0; n < N; n++) put_bits(p, (size_t)n * ETA_BITS, ETA_BITS, (uint32_t)(ETA - tmp[n]));
   }
@@ -459,9 +558,9 @@ static NOINLINE void keygen_core(uint8_t pk[PK_BYTES], uint8_t sk[SK_BYTES], con
 #if MLDSA_RECOMPUTE
       unpack_eta(tmp, sk + SK_S1 + (size_t)j * POLY_ETA);
       mldsa_ntt(tmp);
-      mat_acc(acc, seeds, i, j, tmp, j == 0);
+      mat_acc(acc, rho, i, j, tmp, j == 0);
 #else
-      mat_acc(acc, seeds, i, j, s1hat[j], j == 0);
+      mat_acc(acc, rho, i, j, s1hat[j], j == 0);
 #endif
     }
     mldsa_poly_reduce(acc);
@@ -545,8 +644,16 @@ static NOINLINE int sign_core(uint8_t sig[SIG_BYTES], const uint8_t mu[64], cons
   static const uint8_t zero32[32] = {0};
   const uint8_t *rho = sk;
   uint8_t rho2[64];
+#if MLDSA_V2
+  cpack_t cp;              /* c as bit masks; NTT(c) lives in acc in the z pass */
+  uint8_t *hs = sig + SIG_H; /* hints written in place */
+#define CHAT acc
+#else
   uint8_t hbits[K][N / 8];
-  int32_t chat[N], tmp[N];
+  int32_t chat[N];
+#define CHAT chat
+#endif
+  int32_t tmp[N];
 #if MLDSA_RECOMPUTE
   int32_t acc[N];
 #else
@@ -603,9 +710,12 @@ static NOINLINE int sign_core(uint8_t sig[SIG_BYTES], const uint8_t mu[64], cons
     pqc_keccak_squeeze(&hc, sig, CTILDE);
 
     /* c_hat = NTT(SampleInBall(c-tilde)) */
-    sample_in_ball(chat, sig);
-    if (MLDSA_FI(FI_SIGN_C)) chat[0] += 1; /* fault simulation only */
-    mldsa_ntt(chat);
+    sample_in_ball(CHAT, sig);
+    if (MLDSA_FI(FI_SIGN_C)) CHAT[0] += 1; /* fault simulation only */
+#if MLDSA_V2
+    c_pack(&cp, CHAT);
+#endif
+    mldsa_ntt(CHAT);
     DELAY();
 
     /* z = y + c s1, checked and packed into the signature; the row order is
@@ -617,7 +727,7 @@ static NOINLINE int sign_core(uint8_t sig[SIG_BYTES], const uint8_t mu[64], cons
     for (unsigned t = 0; t < L; t++) {
       unsigned r = (t + roff) % L;
       unpack_eta(tmp, sk + SK_S1 + (size_t)r * POLY_ETA);
-      mul_c(tmp, chat);
+      mul_c(tmp, CHAT);
       expand_mask(tmp, rho2, kappa + r + (unsigned)MLDSA_FI(FI_SIGN_Y), 1);
       uint8_t *p = sig + SIG_Z + (size_t)r * POLY_Z;
       for (unsigned n = 0; n < N; n++) {
@@ -634,7 +744,11 @@ static NOINLINE int sign_core(uint8_t sig[SIG_BYTES], const uint8_t mu[64], cons
     DELAY();
 
     /* r0 = LowBits(w - c s2), c t0 and the hints, row by row. */
+#if MLDSA_V2
+    memset(hs, 0, OMEGA + K);
+#else
     memset(hbits, 0, sizeof hbits);
+#endif
 #if MLDSA_CM_HARDENED
     rows_h = 0;
 #endif
@@ -652,23 +766,44 @@ static NOINLINE int sign_core(uint8_t sig[SIG_BYTES], const uint8_t mu[64], cons
       int32_t *wi = w[i];
 #endif
       unpack_eta(tmp, sk + SK_S2 + (size_t)i * POLY_ETA);
+#if MLDSA_V2
+      unsigned coff = SHUF_OFF(N - 1);
+#else
       mul_c(tmp, chat);
+#endif
       for (unsigned n = 0; n < N; n++) {
         int32_t a0;
+#if MLDSA_V2
+        wi[n] = mldsa_freeze(wi[n] - c_mul_coef(&cp, tmp, n, coff));
+#else
         wi[n] = mldsa_freeze(wi[n] - tmp[n]);
+#endif
         (void)decompose(&a0, wi[n]);
         bad |= mldsa_ge(mldsa_abs(a0), GAMMA2 - BETA);
       }
       unpack_t0(tmp, sk + SK_T0 + (size_t)i * POLY_T0);
+#if !MLDSA_V2
       mul_c(tmp, chat);
+#endif
       for (unsigned n = 0; n < N; n++) {
+#if MLDSA_V2
+        int32_t ct0 = c_mul_coef(&cp, tmp, n, coff);
+#else
         int32_t ct0 = mldsa_reduce32(tmp[n]);
+#endif
         bad |= mldsa_ge(mldsa_abs(ct0), GAMMA2);
         uint32_t h = (uint32_t)(highbits(mldsa_freeze(wi[n] + ct0)) ^ highbits(wi[n]));
         h = (h | (0u - h)) >> 31; /* 1 if the high bits differ */
+#if MLDSA_V2
+        hint_put(hs, cnt, h, n);
+#else
         hbits[i][n >> 3] |= (uint8_t)(h << (n & 7));
+#endif
         cnt += h;
       }
+#if MLDSA_V2
+      hs[OMEGA + i] = (uint8_t)cnt; /* > OMEGA only in a rejected attempt */
+#endif
 #if MLDSA_CM_HARDENED
       rows_h++;
 #endif
@@ -678,6 +813,10 @@ static NOINLINE int sign_core(uint8_t sig[SIG_BYTES], const uint8_t mu[64], cons
     if (bad) continue;
 
     /* Accepted: the hints are part of the public signature. */
+#if MLDSA_V2
+    PQC_DECLASSIFY(hs, OMEGA + K);
+    if (cnt < OMEGA && MLDSA_FI(FI_SIGN_HINT)) hs[0] ^= 1; /* fault simulation only */
+#else
     PQC_DECLASSIFY(hbits, sizeof hbits);
     if (cnt < OMEGA && MLDSA_FI(FI_SIGN_HINT)) hbits[0][0] ^= 1; /* fault simulation only */
     {
@@ -690,6 +829,7 @@ static NOINLINE int sign_core(uint8_t sig[SIG_BYTES], const uint8_t mu[64], cons
         h[OMEGA + i] = (uint8_t)idx;
       }
     }
+#endif
     ret = 0;
 #if MLDSA_CM_HARDENED
     if (rows_z != L || rows_h != K) ret = MLDSA_ERR_FAULT;
@@ -699,8 +839,13 @@ static NOINLINE int sign_core(uint8_t sig[SIG_BYTES], const uint8_t mu[64], cons
 
   if (ret) pqc_wipe(sig, SIG_BYTES);
   pqc_wipe(rho2, sizeof rho2);
+#if MLDSA_V2
+  pqc_wipe(&cp, sizeof cp);
+#else
   pqc_wipe(hbits, sizeof hbits);
   pqc_wipe(chat, sizeof chat);
+#endif
+#undef CHAT
   pqc_wipe(tmp, sizeof tmp);
 #if MLDSA_RECOMPUTE
   pqc_wipe(acc, sizeof acc);

@@ -1,13 +1,13 @@
 # Low-memory ML-KEM and ML-DSA: test report
 
-**ML-DSA: PASS.** [ML-DSA recompute] 4273/4273 passed, 0 failed; accumulated 3/3; [ML-DSA balanced] 4273/4273 passed, 0 failed; accumulated 3/3; [ML-DSA secure] 4273/4273 passed, 0 failed; accumulated 3/3. Unit tests: unit tests: 11 passed, 0 failed. See [ML-DSA](#ml-dsa).
+**ML-DSA: PASS.** [ML-DSA recompute] 4273/4273 passed, 0 failed; accumulated 3/3; [ML-DSA balanced] 4273/4273 passed, 0 failed; accumulated 3/3; [ML-DSA secure] 4273/4273 passed, 0 failed; accumulated 3/3; [ML-DSA recompute-v2] 4273/4273 passed, 0 failed; accumulated 3/3; [ML-DSA secure-v2] 4273/4273 passed, 0 failed; accumulated 3/3. Unit tests: unit tests: 11 passed, 0 failed. See [ML-DSA](#ml-dsa).
 
 **ML-KEM: PASS.** [recompute] 10830/10830 passed, 0 failed; [balanced] 10830/10830 passed, 0 failed; [secure] 10830/10830 passed, 0 failed. Unit tests: 18 passed, 0 failed. Fault simulation: as expected in both builds. Constant-time check: 0 secret-dependent branches or memory indexes reported (0 in the secure build).
 
 | Item | Value |
 | --- | --- |
-| Generated | 2026-12-13 09:45 UTC |
-| Repository commit | `2bcaa4f` (report generated from the working tree) |
+| Generated | 2026-12-13 21:03 UTC |
+| Repository commit | `cfc81ab` (report generated from the working tree) |
 | Compiler | GNU 13.3.0 |
 | Flags | `-Os -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Werror -fstack-usage` |
 | Host | Linux x86_64 |
@@ -45,7 +45,7 @@ unit tests: 18 passed, 0 failed
 
 ## Mode: recompute
 
-All vectors passed: **10830 of 10830 vectors passed, 0 failed** (3.9 s).
+All vectors passed: **10830 of 10830 vectors passed, 0 failed** (4.7 s).
 
 ### Results by source, parameter set and operation
 
@@ -183,7 +183,7 @@ Stack, RAM, code size and speed are in the KPI report (KPI.md).
 
 ## Mode: secure
 
-All vectors passed: **10830 of 10830 vectors passed, 0 failed** (10.9 s).
+All vectors passed: **10830 of 10830 vectors passed, 0 failed** (11.0 s).
 
 ### Results by source, parameter set and operation
 
@@ -623,7 +623,7 @@ The full KPI report is [`KPI.md`](KPI.md) (machine-readable: [`kpi.json`](kpi.js
 | Peak stack, Cortex-M4 under QEMU (measured) | 976 B | 1,608 B | 1,712 B |
 | Peak stack, host (measured) | 855 B | 1,543 B | 1,639 B |
 | Static RAM (.data + .bss) | 0 B | 0 B | 0 B |
-| Median time, host | 169 µs | 237 µs | 282 µs |
+| Median time, host | 170 µs | 238 µs | 285 µs |
 | Instructions, Cortex-M4 under QEMU | 2,814,998 | 3,714,508 | 4,377,622 |
 
 Code size (flash), Cortex-M4, ML-KEM-768 alone: **6,108 B** (clang objects), **4,904 B** linked with gcc in the QEMU firmware.
@@ -634,7 +634,7 @@ ML-KEM sections first; ML-DSA from [ML-DSA](#ml-dsa) on.
 
 ## ML-DSA
 
-The ML-DSA part implements the design document "Low-memory ML-DSA in C for embedded devices" (`docs/mldsa-design.md`), in the same three builds (`MLDSA_RECOMPUTE`, `MLDSA_SECURE`). Database: 4273 vectors from `mldsa_vectors.sqlite`. The recompute run also checks 10000 CCTV accumulated iterations per parameter set (100 for the other builds).
+The ML-DSA part implements the design document "Low-memory ML-DSA in C for embedded devices" (`docs/mldsa-design.md`), in the same three builds (`MLDSA_RECOMPUTE`, `MLDSA_SECURE`), plus the two V2 builds (`MLDSA_VERSION=2`: recompute-v2 and secure-v2, lower signing RAM, same outputs). Database: 4273 vectors from `mldsa_vectors.sqlite`. The recompute and recompute-v2 runs also check 10000 CCTV accumulated iterations per parameter set (100 for the other builds).
 
 ### ML-DSA unit tests
 
@@ -655,7 +655,7 @@ unit tests: 11 passed, 0 failed
 
 #### Mode: recompute
 
-All vectors passed: **4273 of 4273 vectors passed, 0 failed** (45.8 s).
+All vectors passed: **4273 of 4273 vectors passed, 0 failed** (46.0 s).
 
 ##### Results by source, parameter set, operation and interface
 
@@ -734,8 +734,8 @@ Key generation from 10000 SHAKE128-derived seeds per parameter set, each followe
 
 | Parameter set | Iterations | Result (first 8 bytes) | Expected | Time |
 | --- | ---: | --- | --- | ---: |
-| ML-DSA-44 | 10000 | `e7fd21f6a59bcba6…` | match | 48.5 s |
-| ML-DSA-65 | 10000 | `5ff5e196f0b830c3…` | match | 105.1 s |
+| ML-DSA-44 | 10000 | `e7fd21f6a59bcba6…` | match | 49.4 s |
+| ML-DSA-65 | 10000 | `5ff5e196f0b830c3…` | match | 105.7 s |
 | ML-DSA-87 | 10000 | `80a8cf39317f7d0b…` | match | 147.0 s |
 
 ##### Failures
@@ -744,7 +744,7 @@ None.
 
 #### Mode: balanced
 
-All vectors passed: **4273 of 4273 vectors passed, 0 failed** (21.9 s).
+All vectors passed: **4273 of 4273 vectors passed, 0 failed** (22.0 s).
 
 ##### Results by source, parameter set, operation and interface
 
@@ -824,7 +824,7 @@ Key generation from 100 SHAKE128-derived seeds per parameter set, each followed 
 | Parameter set | Iterations | Result (first 8 bytes) | Expected | Time |
 | --- | ---: | --- | --- | ---: |
 | ML-DSA-44 | 100 | `d51148e1f9f4fa1a…` | match | 0.3 s |
-| ML-DSA-65 | 100 | `8358a18432201944…` | match | 0.4 s |
+| ML-DSA-65 | 100 | `8358a18432201944…` | match | 0.5 s |
 | ML-DSA-87 | 100 | `8c3ad714777622b8…` | match | 0.6 s |
 
 ##### Failures
@@ -912,7 +912,7 @@ Key generation from 100 SHAKE128-derived seeds per parameter set, each followed 
 
 | Parameter set | Iterations | Result (first 8 bytes) | Expected | Time |
 | --- | ---: | --- | --- | ---: |
-| ML-DSA-44 | 100 | `d51148e1f9f4fa1a…` | match | 0.6 s |
+| ML-DSA-44 | 100 | `d51148e1f9f4fa1a…` | match | 0.7 s |
 | ML-DSA-65 | 100 | `8358a18432201944…` | match | 1.2 s |
 | ML-DSA-87 | 100 | `8c3ad714777622b8…` | match | 1.8 s |
 
@@ -920,9 +920,187 @@ Key generation from 100 SHAKE128-derived seeds per parameter set, each followed 
 
 None.
 
+#### Mode: recompute-v2
+
+All vectors passed: **4273 of 4273 vectors passed, 0 failed** (56.4 s).
+
+##### Results by source, parameter set, operation and interface
+
+| Source | Parameter set | Operation | Interface | Expected | Tests | Passed | Failed |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: |
+| acvp-server | ML-DSA-44 | keygen | - | valid | 25 | 25 | 0 |
+| acvp-server | ML-DSA-65 | keygen | - | valid | 25 | 25 | 0 |
+| acvp-server | ML-DSA-87 | keygen | - | valid | 25 | 25 | 0 |
+| acvp-server | ML-DSA-44 | sign | pure | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-44 | sign | prehash | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-65 | sign | pure | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-65 | sign | prehash | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-87 | sign | pure | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-87 | sign | prehash | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-44 | sign | mu | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-44 | sign | internal | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-65 | sign | mu | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-65 | sign | internal | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-87 | sign | mu | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-87 | sign | internal | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-44 | verify | pure | valid | 3 | 3 | 0 |
+| acvp-server | ML-DSA-44 | verify | pure | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-44 | verify | prehash | valid | 3 | 3 | 0 |
+| acvp-server | ML-DSA-44 | verify | prehash | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-65 | verify | pure | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-65 | verify | pure | valid | 3 | 3 | 0 |
+| acvp-server | ML-DSA-65 | verify | prehash | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-65 | verify | prehash | valid | 3 | 3 | 0 |
+| acvp-server | ML-DSA-87 | verify | pure | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-87 | verify | pure | valid | 3 | 3 | 0 |
+| acvp-server | ML-DSA-87 | verify | prehash | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-87 | verify | prehash | valid | 3 | 3 | 0 |
+| acvp-server | ML-DSA-44 | verify | mu | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-44 | verify | mu | valid | 3 | 3 | 0 |
+| acvp-server | ML-DSA-44 | verify | internal | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-44 | verify | internal | valid | 3 | 3 | 0 |
+| acvp-server | ML-DSA-65 | verify | mu | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-65 | verify | mu | valid | 3 | 3 | 0 |
+| acvp-server | ML-DSA-65 | verify | internal | valid | 3 | 3 | 0 |
+| acvp-server | ML-DSA-65 | verify | internal | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-87 | verify | mu | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-87 | verify | mu | valid | 3 | 3 | 0 |
+| acvp-server | ML-DSA-87 | verify | internal | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-87 | verify | internal | valid | 3 | 3 | 0 |
+| wycheproof | ML-DSA-44 | sign | pure | valid | 135 | 135 | 0 |
+| wycheproof | ML-DSA-44 | sign | pure | invalid | 9 | 9 | 0 |
+| wycheproof | ML-DSA-44 | sign | mu | valid | 15 | 15 | 0 |
+| wycheproof | ML-DSA-44 | verify | pure | valid | 77 | 77 | 0 |
+| wycheproof | ML-DSA-44 | verify | pure | invalid | 103 | 103 | 0 |
+| wycheproof | ML-DSA-65 | sign | pure | valid | 147 | 147 | 0 |
+| wycheproof | ML-DSA-65 | sign | pure | invalid | 9 | 9 | 0 |
+| wycheproof | ML-DSA-65 | sign | mu | valid | 27 | 27 | 0 |
+| wycheproof | ML-DSA-65 | verify | pure | valid | 79 | 79 | 0 |
+| wycheproof | ML-DSA-65 | verify | pure | invalid | 131 | 131 | 0 |
+| wycheproof | ML-DSA-87 | sign | pure | valid | 129 | 129 | 0 |
+| wycheproof | ML-DSA-87 | sign | pure | invalid | 9 | 9 | 0 |
+| wycheproof | ML-DSA-87 | sign | mu | valid | 27 | 27 | 0 |
+| wycheproof | ML-DSA-87 | verify | pure | valid | 71 | 71 | 0 |
+| wycheproof | ML-DSA-87 | verify | pure | invalid | 170 | 170 | 0 |
+| pqc-kat | ML-DSA-44 | full | prehash | valid | 200 | 200 | 0 |
+| pqc-kat | ML-DSA-44 | full | pure | valid | 200 | 200 | 0 |
+| pqc-kat | ML-DSA-44 | full | internal | valid | 200 | 200 | 0 |
+| pqc-kat | ML-DSA-65 | full | prehash | valid | 200 | 200 | 0 |
+| pqc-kat | ML-DSA-65 | full | pure | valid | 200 | 200 | 0 |
+| pqc-kat | ML-DSA-65 | full | internal | valid | 200 | 200 | 0 |
+| pqc-kat | ML-DSA-87 | full | prehash | valid | 200 | 200 | 0 |
+| pqc-kat | ML-DSA-87 | full | pure | valid | 200 | 200 | 0 |
+| pqc-kat | ML-DSA-87 | full | internal | valid | 200 | 200 | 0 |
+| **Total** | | | | | **4273** | **4273** | **0** |
+
+9 invalid vectors were rejected by the test harness rather than the library: their seed has the wrong length, and the library API takes a fixed 32-byte xi, so such inputs cannot be passed to it.
+
+##### CCTV accumulated tests
+
+Key generation from 10000 SHAKE128-derived seeds per parameter set, each followed by a deterministic signature of the empty message; pk and signature are hashed into one SHAKE128 value, compared with CCTV's.
+
+| Parameter set | Iterations | Result (first 8 bytes) | Expected | Time |
+| --- | ---: | --- | --- | ---: |
+| ML-DSA-44 | 10000 | `e7fd21f6a59bcba6…` | match | 63.3 s |
+| ML-DSA-65 | 10000 | `5ff5e196f0b830c3…` | match | 135.7 s |
+| ML-DSA-87 | 10000 | `80a8cf39317f7d0b…` | match | 180.0 s |
+
+##### Failures
+
+None.
+
+#### Mode: secure-v2
+
+All vectors passed: **4273 of 4273 vectors passed, 0 failed** (64.3 s).
+
+##### Results by source, parameter set, operation and interface
+
+| Source | Parameter set | Operation | Interface | Expected | Tests | Passed | Failed |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: |
+| acvp-server | ML-DSA-44 | keygen | - | valid | 25 | 25 | 0 |
+| acvp-server | ML-DSA-65 | keygen | - | valid | 25 | 25 | 0 |
+| acvp-server | ML-DSA-87 | keygen | - | valid | 25 | 25 | 0 |
+| acvp-server | ML-DSA-44 | sign | pure | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-44 | sign | prehash | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-65 | sign | pure | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-65 | sign | prehash | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-87 | sign | pure | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-87 | sign | prehash | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-44 | sign | mu | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-44 | sign | internal | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-65 | sign | mu | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-65 | sign | internal | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-87 | sign | mu | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-87 | sign | internal | valid | 90 | 90 | 0 |
+| acvp-server | ML-DSA-44 | verify | pure | valid | 3 | 3 | 0 |
+| acvp-server | ML-DSA-44 | verify | pure | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-44 | verify | prehash | valid | 3 | 3 | 0 |
+| acvp-server | ML-DSA-44 | verify | prehash | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-65 | verify | pure | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-65 | verify | pure | valid | 3 | 3 | 0 |
+| acvp-server | ML-DSA-65 | verify | prehash | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-65 | verify | prehash | valid | 3 | 3 | 0 |
+| acvp-server | ML-DSA-87 | verify | pure | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-87 | verify | pure | valid | 3 | 3 | 0 |
+| acvp-server | ML-DSA-87 | verify | prehash | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-87 | verify | prehash | valid | 3 | 3 | 0 |
+| acvp-server | ML-DSA-44 | verify | mu | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-44 | verify | mu | valid | 3 | 3 | 0 |
+| acvp-server | ML-DSA-44 | verify | internal | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-44 | verify | internal | valid | 3 | 3 | 0 |
+| acvp-server | ML-DSA-65 | verify | mu | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-65 | verify | mu | valid | 3 | 3 | 0 |
+| acvp-server | ML-DSA-65 | verify | internal | valid | 3 | 3 | 0 |
+| acvp-server | ML-DSA-65 | verify | internal | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-87 | verify | mu | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-87 | verify | mu | valid | 3 | 3 | 0 |
+| acvp-server | ML-DSA-87 | verify | internal | invalid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-87 | verify | internal | valid | 3 | 3 | 0 |
+| wycheproof | ML-DSA-44 | sign | pure | valid | 135 | 135 | 0 |
+| wycheproof | ML-DSA-44 | sign | pure | invalid | 9 | 9 | 0 |
+| wycheproof | ML-DSA-44 | sign | mu | valid | 15 | 15 | 0 |
+| wycheproof | ML-DSA-44 | verify | pure | valid | 77 | 77 | 0 |
+| wycheproof | ML-DSA-44 | verify | pure | invalid | 103 | 103 | 0 |
+| wycheproof | ML-DSA-65 | sign | pure | valid | 147 | 147 | 0 |
+| wycheproof | ML-DSA-65 | sign | pure | invalid | 9 | 9 | 0 |
+| wycheproof | ML-DSA-65 | sign | mu | valid | 27 | 27 | 0 |
+| wycheproof | ML-DSA-65 | verify | pure | valid | 79 | 79 | 0 |
+| wycheproof | ML-DSA-65 | verify | pure | invalid | 131 | 131 | 0 |
+| wycheproof | ML-DSA-87 | sign | pure | valid | 129 | 129 | 0 |
+| wycheproof | ML-DSA-87 | sign | pure | invalid | 9 | 9 | 0 |
+| wycheproof | ML-DSA-87 | sign | mu | valid | 27 | 27 | 0 |
+| wycheproof | ML-DSA-87 | verify | pure | valid | 71 | 71 | 0 |
+| wycheproof | ML-DSA-87 | verify | pure | invalid | 170 | 170 | 0 |
+| pqc-kat | ML-DSA-44 | full | prehash | valid | 200 | 200 | 0 |
+| pqc-kat | ML-DSA-44 | full | pure | valid | 200 | 200 | 0 |
+| pqc-kat | ML-DSA-44 | full | internal | valid | 200 | 200 | 0 |
+| pqc-kat | ML-DSA-65 | full | prehash | valid | 200 | 200 | 0 |
+| pqc-kat | ML-DSA-65 | full | pure | valid | 200 | 200 | 0 |
+| pqc-kat | ML-DSA-65 | full | internal | valid | 200 | 200 | 0 |
+| pqc-kat | ML-DSA-87 | full | prehash | valid | 200 | 200 | 0 |
+| pqc-kat | ML-DSA-87 | full | pure | valid | 200 | 200 | 0 |
+| pqc-kat | ML-DSA-87 | full | internal | valid | 200 | 200 | 0 |
+| **Total** | | | | | **4273** | **4273** | **0** |
+
+9 invalid vectors were rejected by the test harness rather than the library: their seed has the wrong length, and the library API takes a fixed 32-byte xi, so such inputs cannot be passed to it.
+
+##### CCTV accumulated tests
+
+Key generation from 100 SHAKE128-derived seeds per parameter set, each followed by a deterministic signature of the empty message; pk and signature are hashed into one SHAKE128 value, compared with CCTV's.
+
+| Parameter set | Iterations | Result (first 8 bytes) | Expected | Time |
+| --- | ---: | --- | --- | ---: |
+| ML-DSA-44 | 100 | `d51148e1f9f4fa1a…` | match | 0.8 s |
+| ML-DSA-65 | 100 | `8358a18432201944…` | match | 1.5 s |
+| ML-DSA-87 | 100 | `8c3ad714777622b8…` | match | 2.2 s |
+
+##### Failures
+
+None.
+
 ### ML-DSA fault-injection simulation
 
-Eight faults in ML-DSA-65 (`tests/fault_sim_mldsa.c`): exploited in the baseline build, detected in the secure build.
+Eight faults in ML-DSA-65 (`tests/fault_sim_mldsa.c`): exploited in the baseline build, detected in the secure build, for V1 and V2.
 
 #### Baseline build
 
@@ -958,9 +1136,43 @@ Build: secure (MLDSA_SECURE=1). Expected result for every scenario: DETECTED.
 
 PASS: 8 of 8 scenarios as expected.
 
+#### Baseline-v2 build
+
+Build: baseline (MLDSA_SECURE=0). Expected result for every scenario: EXPLOITED.
+
+| # | Simulated fault | What the attacker gains if undetected | Countermeasure | Result |
+| ---: | --- | --- | --- | --- |
+| 1 | One coefficient of c changed after c-tilde is computed | Faulty deterministic signature released: with the correct one it gives s1 (Bruinderink-Pessl DFA) | CM-F01 verify-after-sign | EXPLOITED |
+| 2 | z computed with the wrong mask y | Faulty signature released: z - z' reveals c s1 relations (DFA on the mask) | CM-F01 verify-after-sign | EXPLOITED |
+| 3 | The ||z|| rejection skipped once | Signature with ||z|| >= gamma1 - beta released: its distribution leaks s1 | CM-F01 verify-after-sign (norm check) | EXPLOITED |
+| 4 | SampleInBall loop aborted early (loop-abort) | Sparse or zero c used for z: z close to y + few s1 terms leaks s1 (Espitau et al.) | CM-F01 verify-after-sign | EXPLOITED |
+| 5 | One hint bit flipped before encoding | Invalid signature released (denial of service; fault confirmation oracle) | CM-F01 verify-after-sign | EXPLOITED |
+| 6 | t corrupted during key generation | Broken key pair published; the faulty t1 relation can leak s1 and s2 | CM-F05 key-pair consistency check | EXPLOITED |
+| 7 | Verification comparison result cleared | Forged signature accepted | CM-F03 second accumulator | EXPLOITED |
+| 8 | Hint-encoding checks skipped in verification | Modified (non-canonical) signature accepted: strong unforgeability broken | CM-F06 control-flow counter | EXPLOITED |
+
+PASS: 8 of 8 scenarios as expected.
+
+#### Secure-v2 build
+
+Build: secure (MLDSA_SECURE=1). Expected result for every scenario: DETECTED.
+
+| # | Simulated fault | What the attacker gains if undetected | Countermeasure | Result |
+| ---: | --- | --- | --- | --- |
+| 1 | One coefficient of c changed after c-tilde is computed | Faulty deterministic signature released: with the correct one it gives s1 (Bruinderink-Pessl DFA) | CM-F01 verify-after-sign | DETECTED (hook called) |
+| 2 | z computed with the wrong mask y | Faulty signature released: z - z' reveals c s1 relations (DFA on the mask) | CM-F01 verify-after-sign | DETECTED (hook called) |
+| 3 | The ||z|| rejection skipped once | Signature with ||z|| >= gamma1 - beta released: its distribution leaks s1 | CM-F01 verify-after-sign (norm check) | DETECTED (hook called) |
+| 4 | SampleInBall loop aborted early (loop-abort) | Sparse or zero c used for z: z close to y + few s1 terms leaks s1 (Espitau et al.) | CM-F01 verify-after-sign | DETECTED (hook called) |
+| 5 | One hint bit flipped before encoding | Invalid signature released (denial of service; fault confirmation oracle) | CM-F01 verify-after-sign | DETECTED (hook called) |
+| 6 | t corrupted during key generation | Broken key pair published; the faulty t1 relation can leak s1 and s2 | CM-F05 key-pair consistency check | DETECTED (hook called) |
+| 7 | Verification comparison result cleared | Forged signature accepted | CM-F03 second accumulator | DETECTED (hook called) |
+| 8 | Hint-encoding checks skipped in verification | Modified (non-canonical) signature accepted: strong unforgeability broken | CM-F06 control-flow counter | DETECTED (hook called) |
+
+PASS: 8 of 8 scenarios as expected.
+
 #### Cortex-M4 (QEMU mps2-an386), ML-DSA, mode: recompute
 
-All vectors passed: **4273 of 4273 vectors passed, 0 failed** (202 s).
+All vectors passed: **4273 of 4273 vectors passed, 0 failed** (348 s).
 
 Firmware: `pqc-fw (ML-KEM, ML-DSA); mode=recompute; link=batch; compiler=gcc 13.2.1 20231009; cflags=-mcpu=cortex-m4 -mthumb -mfloat-abi=soft -Os -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Werror -ffunction-sections -fdata-sections -fstack-usage; ticks=SysTick at 25 MHz under QEMU -icount (instruction count)`.
 
@@ -1007,15 +1219,15 @@ Peak stack measured on the target: stack painted before each call, measurement o
 
 | Parameter set | Operation | Stack | Instructions (median) | Min | Max | Calls |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| ML-DSA-44 | keygen | 2,808 B | 6,911,148 | 6,751,364 | 7,124,167 | 708 |
-| ML-DSA-44 | sign | 4,096 B | 58,686,091 | 22,615,658 | 593,807,019 | 1110 |
-| ML-DSA-44 | verify | 2,880 B | 7,818,938 | 7,135,126 | 11,277,432 | 1199 |
+| ML-DSA-44 | keygen | 2,808 B | 6,911,148 | 6,751,364 | 7,124,127 | 708 |
+| ML-DSA-44 | sign | 4,096 B | 58,878,092 | 22,665,973 | 595,686,031 | 1110 |
+| ML-DSA-44 | verify | 2,880 B | 8,004,799 | 7,320,987 | 11,463,293 | 1199 |
 | ML-DSA-65 | keygen | 2,808 B | 12,443,115 | 12,440,115 | 12,498,990 | 727 |
-| ML-DSA-65 | sign | 4,160 B | 142,714,568 | 263,253 | 658,177,662 | 1134 |
-| ML-DSA-65 | verify | 2,896 B | 13,671,232 | 12,704,769 | 17,128,927 | 1225 |
-| ML-DSA-87 | keygen | 2,808 B | 21,485,731 | 21,219,078 | 21,857,454 | 718 |
-| ML-DSA-87 | sign | 4,224 B | 185,255,414 | 25,869,493 | 667,878,852 | 1116 |
-| ML-DSA-87 | verify | 2,912 B | 23,837,336 | 22,586,821 | 27,297,030 | 1199 |
+| ML-DSA-65 | sign | 4,160 B | 142,961,863 | 1,436,816 | 659,561,683 | 1134 |
+| ML-DSA-65 | verify | 2,896 B | 14,013,758 | 13,047,335 | 17,471,452 | 1225 |
+| ML-DSA-87 | keygen | 2,808 B | 21,485,731 | 21,219,078 | 21,857,414 | 718 |
+| ML-DSA-87 | sign | 4,224 B | 185,477,672 | 27,565,323 | 668,755,604 | 1116 |
+| ML-DSA-87 | verify | 2,912 B | 24,382,921 | 23,132,446 | 27,842,615 | 1199 |
 
 Linked code size (linker map, `--gc-sections`). `firmware` is the test harness, not part of the library:
 
@@ -1027,14 +1239,14 @@ Linked code size (linker map, `--gc-sections`). `firmware` is the test harness, 
 | `fwlib_rec_1024` | 2,960 B | 0 B |
 | `fwlib_rec_512` | 3,138 B | 0 B |
 | `fwlib_rec_768` | 2,948 B | 0 B |
-| `fwlib_rec_mldsa44` | 3,906 B | 0 B |
-| `fwlib_rec_mldsa65` | 3,844 B | 0 B |
-| `fwlib_rec_mldsa87` | 3,894 B | 0 B |
+| `fwlib_rec_mldsa44` | 3,910 B | 0 B |
+| `fwlib_rec_mldsa65` | 3,848 B | 0 B |
+| `fwlib_rec_mldsa87` | 3,898 B | 0 B |
 | `libc` | 788 B | 0 B |
 
 #### Cortex-M4 (QEMU mps2-an386), ML-DSA, mode: balanced
 
-All vectors passed: **4273 of 4273 vectors passed, 0 failed** (115 s).
+All vectors passed: **4273 of 4273 vectors passed, 0 failed** (193 s).
 
 Firmware: `pqc-fw (ML-KEM, ML-DSA); mode=balanced; link=batch; compiler=gcc 13.2.1 20231009; cflags=-mcpu=cortex-m4 -mthumb -mfloat-abi=soft -Os -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Werror -ffunction-sections -fdata-sections -fstack-usage; ticks=SysTick at 25 MHz under QEMU -icount (instruction count)`.
 
@@ -1081,15 +1293,15 @@ Peak stack measured on the target: stack painted before each call, measurement o
 
 | Parameter set | Operation | Stack | Instructions (median) | Min | Max | Calls |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| ML-DSA-44 | keygen | 6,904 B | 6,549,960 | 6,390,160 | 6,762,960 | 708 |
-| ML-DSA-44 | sign | 7,184 B | 27,094,740 | 9,088,560 | 661,021,800 | 1110 |
-| ML-DSA-44 | verify | 6,968 B | 7,346,000 | 6,662,160 | 10,804,840 | 1199 |
-| ML-DSA-65 | keygen | 7,928 B | 11,704,680 | 11,701,640 | 11,760,520 | 727 |
-| ML-DSA-65 | sign | 9,288 B | 63,746,660 | 14,350,680 | 603,673,240 | 1134 |
-| ML-DSA-65 | verify | 8,008 B | 12,685,760 | 11,719,200 | 16,143,800 | 1225 |
+| ML-DSA-44 | keygen | 6,904 B | 6,549,960 | 6,390,160 | 6,763,000 | 708 |
+| ML-DSA-44 | sign | 7,184 B | 27,245,700 | 9,138,880 | 664,783,240 | 1110 |
+| ML-DSA-44 | verify | 6,968 B | 7,531,880 | 6,848,040 | 10,990,720 | 1199 |
+| ML-DSA-65 | keygen | 7,928 B | 11,704,640 | 11,701,680 | 11,760,560 | 727 |
+| ML-DSA-65 | sign | 9,288 B | 64,020,880 | 14,413,680 | 606,352,360 | 1134 |
+| ML-DSA-65 | verify | 8,008 B | 13,028,360 | 12,061,760 | 16,486,360 | 1225 |
 | ML-DSA-87 | keygen | 9,976 B | 19,969,600 | 19,702,920 | 20,341,320 | 718 |
-| ML-DSA-87 | sign | 11,400 B | 71,616,520 | 24,000,440 | 670,690,280 | 1116 |
-| ML-DSA-87 | verify | 10,072 B | 21,903,440 | 20,652,800 | 25,363,440 | 1199 |
+| ML-DSA-87 | sign | 11,400 B | 71,817,500 | 1,723,720 | 626,478,120 | 1116 |
+| ML-DSA-87 | verify | 10,072 B | 22,449,080 | 21,198,440 | 25,909,120 | 1199 |
 
 Linked code size (linker map, `--gc-sections`). `firmware` is the test harness, not part of the library:
 
@@ -1099,16 +1311,16 @@ Linked code size (linker map, `--gc-sections`). `firmware` is the test harness, 
 | `fwlib_bal_1024` | 2,912 B | 0 B |
 | `fwlib_bal_512` | 3,068 B | 0 B |
 | `fwlib_bal_768` | 2,902 B | 0 B |
-| `fwlib_bal_mldsa44` | 3,930 B | 0 B |
-| `fwlib_bal_mldsa65` | 3,870 B | 0 B |
-| `fwlib_bal_mldsa87` | 3,938 B | 0 B |
+| `fwlib_bal_mldsa44` | 3,934 B | 0 B |
+| `fwlib_bal_mldsa65` | 3,874 B | 0 B |
+| `fwlib_bal_mldsa87` | 3,942 B | 0 B |
 | `fwlib_common` | 1,956 B | 0 B |
 | `fwlib_mldsa_common` | 1,664 B | 0 B |
 | `libc` | 788 B | 0 B |
 
 #### Cortex-M4 (QEMU mps2-an386), ML-DSA, mode: secure
 
-All vectors passed: **4273 of 4273 vectors passed, 0 failed** (141 s).
+All vectors passed: **4273 of 4273 vectors passed, 0 failed** (385 s).
 
 Firmware: `pqc-fw (ML-KEM, ML-DSA); mode=secure; link=batch; compiler=gcc 13.2.1 20231009; cflags=-mcpu=cortex-m4 -mthumb -mfloat-abi=soft -Os -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Werror -ffunction-sections -fdata-sections -fstack-usage; ticks=SysTick at 25 MHz under QEMU -icount (instruction count)`.
 
@@ -1156,14 +1368,14 @@ Peak stack measured on the target: stack painted before each call, measurement o
 | Parameter set | Operation | Stack | Instructions (median) | Min | Max | Calls |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | ML-DSA-44 | keygen | 2,824 B | 12,914,348 | 12,754,124 | 13,127,287 | 708 |
-| ML-DSA-44 | sign | 4,128 B | 71,792,500 | 35,714,028 | 607,054,694 | 1110 |
-| ML-DSA-44 | verify | 3,184 B | 7,829,417 | 7,145,645 | 11,287,911 | 1199 |
-| ML-DSA-65 | keygen | 2,824 B | 23,354,064 | 23,350,864 | 23,410,018 | 727 |
-| ML-DSA-65 | sign | 4,192 B | 166,125,167 | 2,553,624 | 661,016,018 | 1134 |
-| ML-DSA-65 | verify | 3,200 B | 13,689,911 | 12,723,447 | 17,147,605 | 1225 |
+| ML-DSA-44 | sign | 4,128 B | 72,170,382 | 35,950,204 | 609,119,568 | 1110 |
+| ML-DSA-44 | verify | 3,184 B | 8,015,278 | 7,331,506 | 11,473,772 | 1199 |
+| ML-DSA-65 | keygen | 2,824 B | 23,354,064 | 23,350,864 | 23,409,979 | 727 |
+| ML-DSA-65 | sign | 4,192 B | 166,715,008 | 4,011,318 | 662,684,211 | 1134 |
+| ML-DSA-65 | verify | 3,200 B | 14,032,476 | 13,065,973 | 17,490,130 | 1225 |
 | ML-DSA-87 | keygen | 2,824 B | 41,286,511 | 41,018,578 | 41,657,714 | 718 |
-| ML-DSA-87 | sign | 4,256 B | 227,262,033 | 988,901 | 669,842,415 | 1116 |
-| ML-DSA-87 | verify | 3,216 B | 23,870,412 | 22,619,898 | 27,330,106 | 1199 |
+| ML-DSA-87 | sign | 4,256 B | 228,029,217 | 35,316 | 671,007,259 | 1116 |
+| ML-DSA-87 | verify | 3,216 B | 24,415,998 | 23,165,523 | 27,875,692 | 1199 |
 
 Linked code size (linker map, `--gc-sections`). `firmware` is the test harness, not part of the library:
 
@@ -1175,9 +1387,157 @@ Linked code size (linker map, `--gc-sections`). `firmware` is the test harness, 
 | `fwlib_sec_1024` | 4,346 B | 0 B |
 | `fwlib_sec_512` | 4,508 B | 0 B |
 | `fwlib_sec_768` | 4,348 B | 0 B |
-| `fwlib_sec_mldsa44` | 4,880 B | 0 B |
-| `fwlib_sec_mldsa65` | 4,820 B | 0 B |
-| `fwlib_sec_mldsa87` | 4,856 B | 0 B |
+| `fwlib_sec_mldsa44` | 4,884 B | 0 B |
+| `fwlib_sec_mldsa65` | 4,824 B | 0 B |
+| `fwlib_sec_mldsa87` | 4,860 B | 0 B |
+| `libc` | 788 B | 0 B |
+
+#### Cortex-M4 (QEMU mps2-an386), ML-DSA, mode: recompute-v2
+
+All vectors passed: **4273 of 4273 vectors passed, 0 failed** (260 s).
+
+Firmware: `pqc-fw (ML-KEM, ML-DSA); mode=recompute-v2; link=batch; compiler=gcc 13.2.1 20231009; cflags=-mcpu=cortex-m4 -mthumb -mfloat-abi=soft -Os -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Werror -ffunction-sections -fdata-sections -fstack-usage; ticks=SysTick at 25 MHz under QEMU -icount (instruction count)`.
+
+| Source | Parameter set | Operation | Expected | Tests | Passed | Failed |
+| --- | --- | --- | --- | ---: | ---: | ---: |
+| acvp-server | ML-DSA-44 | keygen | valid | 25 | 25 | 0 |
+| acvp-server | ML-DSA-65 | keygen | valid | 25 | 25 | 0 |
+| acvp-server | ML-DSA-87 | keygen | valid | 25 | 25 | 0 |
+| acvp-server | ML-DSA-44 | sign | valid | 360 | 360 | 0 |
+| acvp-server | ML-DSA-65 | sign | valid | 360 | 360 | 0 |
+| acvp-server | ML-DSA-87 | sign | valid | 360 | 360 | 0 |
+| acvp-server | ML-DSA-44 | verify | valid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-44 | verify | invalid | 48 | 48 | 0 |
+| acvp-server | ML-DSA-65 | verify | invalid | 48 | 48 | 0 |
+| acvp-server | ML-DSA-65 | verify | valid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-87 | verify | invalid | 48 | 48 | 0 |
+| acvp-server | ML-DSA-87 | verify | valid | 12 | 12 | 0 |
+| wycheproof | ML-DSA-44 | sign | valid | 150 | 150 | 0 |
+| wycheproof | ML-DSA-44 | sign | invalid | 9 | 9 | 0 |
+| wycheproof | ML-DSA-44 | verify | valid | 77 | 77 | 0 |
+| wycheproof | ML-DSA-44 | verify | invalid | 103 | 103 | 0 |
+| wycheproof | ML-DSA-65 | sign | valid | 174 | 174 | 0 |
+| wycheproof | ML-DSA-65 | sign | invalid | 9 | 9 | 0 |
+| wycheproof | ML-DSA-65 | verify | valid | 79 | 79 | 0 |
+| wycheproof | ML-DSA-65 | verify | invalid | 131 | 131 | 0 |
+| wycheproof | ML-DSA-87 | sign | valid | 156 | 156 | 0 |
+| wycheproof | ML-DSA-87 | sign | invalid | 9 | 9 | 0 |
+| wycheproof | ML-DSA-87 | verify | valid | 71 | 71 | 0 |
+| wycheproof | ML-DSA-87 | verify | invalid | 170 | 170 | 0 |
+| pqc-kat | ML-DSA-44 | full | valid | 600 | 600 | 0 |
+| pqc-kat | ML-DSA-65 | full | valid | 600 | 600 | 0 |
+| pqc-kat | ML-DSA-87 | full | valid | 600 | 600 | 0 |
+| **Total** | | | | **4273** | **4273** | **0** |
+
+9 invalid vectors were rejected by the runner rather than the library (seed or message of the wrong length; the API takes fixed 32-byte inputs).
+
+##### Failures
+
+None.
+
+##### On-target KPIs
+
+Peak stack measured on the target: stack painted before each call, measurement overhead (64 B) subtracted. Instructions per call: SysTick under QEMU `-icount`, calibrated at 0.0250 ticks per instruction. Instruction counts are not cycle counts: on a real Cortex-M4, loads, multiplies, taken branches and flash wait states add cycles.
+
+| Parameter set | Operation | Stack | Instructions (median) | Min | Max | Calls |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| ML-DSA-44 | keygen | 2,528 B | 6,912,211 | 6,752,395 | 7,125,272 | 708 |
+| ML-DSA-44 | sign | 3,024 B | 80,989,198 | 1,694,929 | 636,678,027 | 1110 |
+| ML-DSA-44 | verify | 2,880 B | 8,006,360 | 7,322,452 | 11,465,546 | 1199 |
+| ML-DSA-65 | keygen | 2,528 B | 12,446,764 | 12,443,804 | 12,502,690 | 727 |
+| ML-DSA-65 | sign | 3,024 B | 178,892,769 | 4,349,834 | 665,928,352 | 1134 |
+| ML-DSA-65 | verify | 2,896 B | 14,016,561 | 13,049,864 | 17,474,907 | 1225 |
+| ML-DSA-87 | keygen | 2,528 B | 21,489,688 | 21,223,002 | 21,861,426 | 718 |
+| ML-DSA-87 | sign | 3,024 B | 197,360,336 | 2,713,071 | 659,447,144 | 1116 |
+| ML-DSA-87 | verify | 2,912 B | 24,387,758 | 23,137,033 | 27,848,144 | 1199 |
+
+Linked code size (linker map, `--gc-sections`). `firmware` is the test harness, not part of the library:
+
+| Part | Flash | Static RAM |
+| --- | ---: | ---: |
+| `firmware` | 2,804 B | 86,362 B |
+| `fwlib_common` | 1,956 B | 0 B |
+| `fwlib_mldsa_common` | 1,664 B | 0 B |
+| `fwlib_rec2_mldsa44` | 3,952 B | 0 B |
+| `fwlib_rec2_mldsa65` | 3,882 B | 0 B |
+| `fwlib_rec2_mldsa87` | 3,944 B | 0 B |
+| `fwlib_rec_1024` | 2,960 B | 0 B |
+| `fwlib_rec_512` | 3,138 B | 0 B |
+| `fwlib_rec_768` | 2,948 B | 0 B |
+| `libc` | 788 B | 0 B |
+
+#### Cortex-M4 (QEMU mps2-an386), ML-DSA, mode: secure-v2
+
+All vectors passed: **4273 of 4273 vectors passed, 0 failed** (273 s).
+
+Firmware: `pqc-fw (ML-KEM, ML-DSA); mode=secure-v2; link=batch; compiler=gcc 13.2.1 20231009; cflags=-mcpu=cortex-m4 -mthumb -mfloat-abi=soft -Os -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Werror -ffunction-sections -fdata-sections -fstack-usage; ticks=SysTick at 25 MHz under QEMU -icount (instruction count)`.
+
+| Source | Parameter set | Operation | Expected | Tests | Passed | Failed |
+| --- | --- | --- | --- | ---: | ---: | ---: |
+| acvp-server | ML-DSA-44 | keygen | valid | 25 | 25 | 0 |
+| acvp-server | ML-DSA-65 | keygen | valid | 25 | 25 | 0 |
+| acvp-server | ML-DSA-87 | keygen | valid | 25 | 25 | 0 |
+| acvp-server | ML-DSA-44 | sign | valid | 360 | 360 | 0 |
+| acvp-server | ML-DSA-65 | sign | valid | 360 | 360 | 0 |
+| acvp-server | ML-DSA-87 | sign | valid | 360 | 360 | 0 |
+| acvp-server | ML-DSA-44 | verify | valid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-44 | verify | invalid | 48 | 48 | 0 |
+| acvp-server | ML-DSA-65 | verify | invalid | 48 | 48 | 0 |
+| acvp-server | ML-DSA-65 | verify | valid | 12 | 12 | 0 |
+| acvp-server | ML-DSA-87 | verify | invalid | 48 | 48 | 0 |
+| acvp-server | ML-DSA-87 | verify | valid | 12 | 12 | 0 |
+| wycheproof | ML-DSA-44 | sign | valid | 150 | 150 | 0 |
+| wycheproof | ML-DSA-44 | sign | invalid | 9 | 9 | 0 |
+| wycheproof | ML-DSA-44 | verify | valid | 77 | 77 | 0 |
+| wycheproof | ML-DSA-44 | verify | invalid | 103 | 103 | 0 |
+| wycheproof | ML-DSA-65 | sign | valid | 174 | 174 | 0 |
+| wycheproof | ML-DSA-65 | sign | invalid | 9 | 9 | 0 |
+| wycheproof | ML-DSA-65 | verify | valid | 79 | 79 | 0 |
+| wycheproof | ML-DSA-65 | verify | invalid | 131 | 131 | 0 |
+| wycheproof | ML-DSA-87 | sign | valid | 156 | 156 | 0 |
+| wycheproof | ML-DSA-87 | sign | invalid | 9 | 9 | 0 |
+| wycheproof | ML-DSA-87 | verify | valid | 71 | 71 | 0 |
+| wycheproof | ML-DSA-87 | verify | invalid | 170 | 170 | 0 |
+| pqc-kat | ML-DSA-44 | full | valid | 600 | 600 | 0 |
+| pqc-kat | ML-DSA-65 | full | valid | 600 | 600 | 0 |
+| pqc-kat | ML-DSA-87 | full | valid | 600 | 600 | 0 |
+| **Total** | | | | **4273** | **4273** | **0** |
+
+9 invalid vectors were rejected by the runner rather than the library (seed or message of the wrong length; the API takes fixed 32-byte inputs).
+
+##### Failures
+
+None.
+
+##### On-target KPIs
+
+Peak stack measured on the target: stack painted before each call, measurement overhead (64 B) subtracted. Instructions per call: SysTick under QEMU `-icount`, calibrated at 0.0250 ticks per instruction. Instruction counts are not cycle counts: on a real Cortex-M4, loads, multiplies, taken branches and flash wait states add cycles.
+
+| Parameter set | Operation | Stack | Instructions (median) | Min | Max | Calls |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| ML-DSA-44 | keygen | 2,576 B | 12,914,048 | 12,753,844 | 13,126,967 | 708 |
+| ML-DSA-44 | sign | 3,256 B | 96,439,276 | 29,740,745 | 664,585,581 | 1110 |
+| ML-DSA-44 | verify | 3,184 B | 8,015,278 | 7,331,506 | 11,473,772 | 1199 |
+| ML-DSA-65 | keygen | 2,576 B | 23,355,304 | 23,352,064 | 23,411,218 | 727 |
+| ML-DSA-65 | sign | 3,272 B | 205,715,148 | 4,154,024 | 670,144,185 | 1134 |
+| ML-DSA-65 | verify | 3,200 B | 14,032,476 | 13,065,933 | 17,490,130 | 1225 |
+| ML-DSA-87 | keygen | 2,576 B | 41,286,231 | 41,018,258 | 41,657,474 | 718 |
+| ML-DSA-87 | sign | 3,288 B | 241,370,262 | 1,567,363 | 669,708,709 | 1116 |
+| ML-DSA-87 | verify | 3,216 B | 24,415,998 | 23,165,523 | 27,875,652 | 1199 |
+
+Linked code size (linker map, `--gc-sections`). `firmware` is the test harness, not part of the library:
+
+| Part | Flash | Static RAM |
+| --- | ---: | ---: |
+| `firmware` | 2,845 B | 86,370 B |
+| `fwlib_common` | 1,580 B | 0 B |
+| `fwlib_mldsa_common` | 1,664 B | 0 B |
+| `fwlib_sec2_mldsa44` | 4,952 B | 0 B |
+| `fwlib_sec2_mldsa65` | 4,884 B | 0 B |
+| `fwlib_sec2_mldsa87` | 4,928 B | 0 B |
+| `fwlib_sec_1024` | 4,346 B | 0 B |
+| `fwlib_sec_512` | 4,508 B | 0 B |
+| `fwlib_sec_768` | 4,348 B | 0 B |
 | `libc` | 788 B | 0 B |
 
 ### ML-DSA constant-time check
@@ -1189,6 +1549,8 @@ Linked code size (linker map, `--gc-sections`). `firmware` is the test harness, 
 | Library as shipped | 0 |
 | Negative control: no declassification | 48 |
 | Secure build (`MLDSA_SECURE=1`) | 0 |
+| V2 build (`MLDSA_VERSION=2`) | 0 |
+| V2 secure build | 0 |
 
 The negative control must report errors (the public rejection decisions depend on secrets until declassified). ML-DSA KPIs are in the ML-DSA section of [`KPI.md`](KPI.md#ml-dsa).
 

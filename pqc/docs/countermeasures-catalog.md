@@ -784,7 +784,7 @@ Signing differs from decapsulation in three ways that shape the attacks:
 
 ## 12.2 The ML-DSA secure build
 
-The switches are in `src/mldsa/mldsa_secure.h`. `MLDSA_SECURE` sets the default of all the others; `PQC_SECURE` sets `MLDSA_SECURE` and `MLKEM_SECURE` together. The library target `pqc_secure` has both.
+The switches are in `src/mldsa/mldsa_secure.h`. `MLDSA_SECURE` sets the default of all the others; `PQC_SECURE` sets `MLDSA_SECURE` and `MLKEM_SECURE` together. The library target `pqc_secure` has both; `pqc_v2_secure` has both with ML-DSA V2 (section 12.6).
 
 | Switch | Catalog entry | What it does in ML-DSA |
 | --- | --- | --- |
@@ -859,6 +859,21 @@ Measured by the KPI report for ML-DSA-65 (`report/KPI.md`, section "Cost of the 
 | Faults on key generation | Not protected | Detected (key-pair check) | RNG health tests (ξ) |
 | Persistent faults on the stored key | Range check of s1, s2 only | Detected at the next signature (t1 recomputed, tr compared) | MAC over the key or seed-only storage (CM-K02) |
 | Probing and invasive attacks | Not protected | Not protected | Secure hardware, masking |
+
+## 12.6 ML-DSA V2 (`MLDSA_VERSION=2`)
+
+V2 (design document, chapter 15) lowers the signing RAM by 1.1 KB and is available with the secure build (`pqc_v2_secure`). It changes how secrets are handled in the second pass of signing, so each change was checked against the countermeasures above:
+
+| V2 change | Side-channel treatment | Fault treatment |
+| --- | --- | --- |
+| c kept as two bit masks; c·s2 and c·t0 computed one coefficient at a time (`c_mul_coef`) | Loops over all 256 positions of c whatever their value; c_i read with shifts and multiplies, never as an index or a branch; wrap-around sign chosen by public indices only (CM-S01, CM-S02). With `MLDSA_CM_SHUFFLE` each row's products start at a random coefficient (CM-S05), as V1's NTT products do | Covered by verify-after-sign: a faulty product gives a signature that does not verify |
+| Hints written straight into the signature buffer (`hint_put`) | The slot index (the running hint count) and the hint bit are secret until the attempt is accepted: every one of the ω slots is written with a mask built through a value barrier, so the address pattern is fixed (CM-S02, CM-S12) | Hint-bit fault (scenario 5) detected by verify-after-sign, as in V1 |
+| h field cleared at the start of each second pass | Nothing of a rejected attempt remains in the buffer; the whole signature is still wiped on any error | — |
+| Key-generation seeds derived in a separate, non-inlined function | Its Keccak state is wiped before the matrix work, as in V1 | Key-pair consistency check unchanged |
+
+**Evidence.** The V2 builds run the same tests as V1: all 4,273 vectors and the 10,000-iteration CCTV hash (`mldsa_vectors_recompute_v2`), the secure build's vectors (`mldsa_vectors_secure_v2`), the eight simulated faults (`fault_sim_mldsa_v2_baseline`: all exploited; `fault_sim_mldsa_v2_secure`: all detected), the Valgrind constant-time check with gcc and clang (`ct_check_mldsa_v2`, `ct_check_mldsa_v2_secure`: 0 reports), and all vectors on the emulated Cortex-M4 (`qemu_mldsa_recompute_v2`, `qemu_mldsa_secure_v2`).
+
+**Cost of the secure build with V2** (ML-DSA-65, Cortex-M4): signing stack 3,336 B against 3,112 B without countermeasures; the peak is now the verify-after-sign pass, not the signing core. What the secure build achieves (section 12.5) is the same for V1 and V2.
 
 # 13. References
 

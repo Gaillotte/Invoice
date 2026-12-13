@@ -3,9 +3,9 @@
 Two FIPS post-quantum algorithms for small embedded devices, in one C99 library with shared Keccak code:
 
 - **ML-KEM** (FIPS 203), following "Low-memory ML-KEM in C for embedded devices": at most two 512-byte polynomials and one Keccak state on the stack.
-- **ML-DSA** (FIPS 204), following "Low-memory ML-DSA in C for embedded devices" ([`docs/mldsa-design.pdf`](docs/mldsa-design.pdf)): signing in 4.3 KB and verification in 3.0 KB of stack (ML-DSA-65, Cortex-M4 worst case), for all three parameter sets, with pure, HashML-DSA, internal, external-μ and streamed-message interfaces, deterministic or hedged.
+- **ML-DSA** (FIPS 204), following "Low-memory ML-DSA in C for embedded devices" ([`docs/mldsa-design.pdf`](docs/mldsa-design.pdf)): signing in 4.3 KB (3.1 KB with V2, `-DMLDSA_VERSION=2`) and verification in 3.0 KB of stack (ML-DSA-65, Cortex-M4 worst case), for all three parameter sets, with pure, HashML-DSA, internal, external-μ and streamed-message interfaces, deterministic or hedged.
 
-All 10,830 ML-KEM vectors and all 4,273 ML-DSA vectors in `../testvectors` pass in the recompute, balanced and secure builds, on the host and on an emulated Cortex-M4; the ML-DSA CCTV accumulated hashes match after 10,000 iterations, and the constant-time check reports nothing. See [`report/REPORT.md`](report/REPORT.md).
+All 10,830 ML-KEM vectors and all 4,273 ML-DSA vectors in `../testvectors` pass in the recompute, balanced and secure builds (and, for ML-DSA, the two V2 builds), on the host and on an emulated Cortex-M4; the ML-DSA CCTV accumulated hashes match after 10,000 iterations, and the constant-time check reports nothing. See [`report/REPORT.md`](report/REPORT.md).
 
 ## Documentation
 
@@ -22,13 +22,15 @@ The PDFs are generated from the Markdown files next to them with `python tools/m
 
 ## Memory
 
-**ML-DSA** (Cortex-M4 worst case, recompute mode; balanced mode in brackets):
+**ML-DSA** (Cortex-M4 worst case, recompute mode; balanced mode in brackets; V2 in the last two columns):
 
-| Set | Key generation | Signing | Verification | Flash with Keccak |
-| --- | ---: | ---: | ---: | ---: |
-| ML-DSA-44 | 2,864 B (6,968) | 4,192 B (7,256) | 2,936 B (7,032) | 8.6 KB |
-| ML-DSA-65 | 2,864 B (7,992) | 4,256 B (9,368) | 2,952 B (8,072) | 8.5 KB |
-| ML-DSA-87 | 2,864 B (10,040) | 4,320 B (11,488) | 2,968 B (10,136) | 8.5 KB |
+| Set | Key generation | Signing | Verification | Flash with Keccak | V2 key generation | V2 signing |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ML-DSA-44 | 2,864 B (6,968) | 4,192 B (7,264) | 2,936 B (7,032) | 8.7 KB | 2,592 B | 3,112 B |
+| ML-DSA-65 | 2,864 B (7,992) | 4,256 B (9,376) | 2,960 B (8,080) | 8.5 KB | 2,592 B | 3,112 B |
+| ML-DSA-87 | 2,864 B (10,040) | 4,320 B (11,488) | 2,968 B (10,144) | 8.6 KB | 2,592 B | 3,112 B |
+
+**ML-DSA V1 and V2.** `MLDSA_VERSION` chooses the implementation at compile time. V1 (default) is the design document's chapters 2 to 14. V2 (`-DMLDSA_VERSION=2`, libraries `pqc_v2` and `pqc_v2_secure`) keeps c as 64 bytes of bit masks instead of its 1 KB NTT form, computes c·s2 and c·t0 coefficient by coefficient, and writes the hints straight into the signature: signing needs 1.1 KB less stack (−27%) for more signing time (Cortex-M4 median: +25% for ML-DSA-65, +6% to +38% across the sets). Keys and signatures are byte-identical, verification is the same code, and V2 exists in recompute and secure mode only (design document, chapter 15).
 
 The ML-DSA secure build (`-DMLDSA_SECURE=1`) adds verify-after-sign, hardened verification, a key-pair consistency check, control-flow counters, shuffling and random delays, for 16% more signing instructions; it detects all eight simulated faults.
 
@@ -157,10 +159,10 @@ This builds the test firmware in `target/` (both algorithms in one image) with a
 | `ct_check_secure` | Valgrind constant-time check of the secure build | — | yes |
 | `qemu_secure`, `qemu_secure_uart` (preset `m4-qemu`) | The secure build on the emulated Cortex-M4 | yes | yes |
 | `unit_tests_mldsa` | ML-DSA arithmetic, NTT, CCTV field hash over all of ℤq, streamed μ | yes | yes |
-| `mldsa_vectors_recompute`, `_balanced`, `_secure` | All 4,273 ML-DSA vectors and the CCTV accumulated tests (`-DPQC_MLDSA_ACCUMULATED=10000` for the long one) | yes | yes |
-| `fault_sim_mldsa_baseline`, `fault_sim_mldsa_secure` | 8 simulated faults on ML-DSA-65 | yes | yes |
-| `ct_check_mldsa`, `ct_sanity_mldsa`, `ct_check_mldsa_secure` | Valgrind constant-time check of ML-DSA | — | yes |
-| `qemu_mldsa_recompute`, `_balanced`, `_secure` (preset `m4-qemu`) | All ML-DSA vectors on the emulated Cortex-M4 | yes | yes |
+| `mldsa_vectors_recompute`, `_balanced`, `_secure`, `_recompute_v2`, `_secure_v2` | All 4,273 ML-DSA vectors and the CCTV accumulated tests (`-DPQC_MLDSA_ACCUMULATED=10000` for the long one) | yes | yes |
+| `fault_sim_mldsa_baseline`, `fault_sim_mldsa_secure`, `fault_sim_mldsa_v2_*` | 8 simulated faults on ML-DSA-65, V1 and V2 | yes | yes |
+| `ct_check_mldsa`, `ct_sanity_mldsa`, `ct_check_mldsa_secure`, `ct_check_mldsa_v2`, `ct_check_mldsa_v2_secure` | Valgrind constant-time check of ML-DSA, V1 and V2 | — | yes |
+| `qemu_mldsa_recompute`, `_balanced`, `_secure`, `_recompute_v2`, `_secure_v2` (preset `m4-qemu`) | All ML-DSA vectors on the emulated Cortex-M4 | yes | yes |
 
 - **Targets.** `kpi` writes `report/KPI.md` and `report/kpi.json`. `report` runs everything and writes `report/REPORT.md`. The `kpi_budgets` test writes its copy into the build folder, so running the tests never changes tracked files.
 - **Fewer timed calls.** Configure with `-DPQC_KPI_ITERS=200` to reduce the number of timed calls per operation (default 2000).
@@ -174,7 +176,7 @@ For an embedded target, compile `src/common/fips202.c`, `src/mlkem/arith.c` and 
 - Optionally `-DMLKEM_RECOMPUTE_R=0` for balanced mode, which is faster and uses 384·k bytes more RAM.
 - Optionally `-DMLKEM_SECURE=1` for the secure build, and provide the two functions in `include/pqc_platform.h`.
 
-For ML-DSA, compile `src/mldsa/mldsa.c` once per set with `-DMLDSA_PS=44|65|87`, plus `src/mldsa/mldsa_shared.c`, `src/common/fips202.c` and `src/common/pqc_common.c`; optionally `-DMLDSA_RECOMPUTE=0` (balanced) and `-DMLDSA_SECURE=1`.
+For ML-DSA, compile `src/mldsa/mldsa.c` once per set with `-DMLDSA_PS=44|65|87`, plus `src/mldsa/mldsa_shared.c`, `src/common/fips202.c` and `src/common/pqc_common.c`; optionally `-DMLDSA_RECOMPUTE=0` (balanced), `-DMLDSA_SECURE=1` and `-DMLDSA_VERSION=2` (V2, less signing RAM; not with balanced mode).
 
 | File | Contents |
 | --- | --- |

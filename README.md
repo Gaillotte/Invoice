@@ -1,6 +1,6 @@
 # Low-memory post-quantum cryptography in C
 
-ML-KEM (FIPS 203) and ML-DSA (FIPS 204) for small embedded devices, in one C99 library with no heap and no writable globals. ML-KEM-768 decapsulates in 1.7 KB of stack and ML-DSA-65 signs in 4.3 KB (Cortex-M4 worst case).
+ML-KEM (FIPS 203) and ML-DSA (FIPS 204) for small embedded devices, in one C99 library with no heap and no writable globals. ML-KEM-768 decapsulates in 1.7 KB of stack and ML-DSA-65 signs in 4.3 KB, or 3.1 KB with the V2 implementation chosen at compile time (`-DMLDSA_VERSION=2`) (Cortex-M4 worst case).
 
 | Where | What |
 | --- | --- |

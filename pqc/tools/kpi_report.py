@@ -19,7 +19,8 @@ SIZES = {"ML-KEM-512": (800, 1632, 768), "ML-KEM-768": (1184, 2400, 1088),
          "ML-KEM-1024": (1568, 3168, 1568)}  # ek, dk, ct
 OPS = ["keygen", "encaps", "decaps", "check_ek", "check_dk"]
 MODES = ["recompute", "balanced", "secure"]
-TAG = {"recompute": "rec", "balanced": "bal", "secure": "sec"}
+TAG = {"recompute": "rec", "balanced": "bal", "secure": "sec",
+       "recompute-v2": "rec2", "secure-v2": "sec2"}
 MODE_DEFS = {"recompute": ["-DMLKEM_RECOMPUTE_R=1"], "balanced": ["-DMLKEM_RECOMPUTE_R=0"],
              "secure": ["-DMLKEM_RECOMPUTE_R=1", "-DMLKEM_SECURE=1"]}
 ENTRY = {"keygen": "keypair_derand", "encaps": "encaps_derand", "decaps": "decaps",
@@ -31,7 +32,13 @@ DSIZES = {"ML-DSA-44": (1312, 2560, 2420), "ML-DSA-65": (1952, 4032, 3309),
 DOPS = ["keygen", "sign", "verify"]
 DENTRY = {"keygen": "keypair_internal", "sign": "sign", "verify": "verify"}
 DMODE_DEFS = {"recompute": ["-DMLDSA_RECOMPUTE=1"], "balanced": ["-DMLDSA_RECOMPUTE=0"],
-              "secure": ["-DMLDSA_RECOMPUTE=1", "-DMLDSA_SECURE=1"]}
+              "secure": ["-DMLDSA_RECOMPUTE=1", "-DMLDSA_SECURE=1"],
+              "recompute-v2": ["-DMLDSA_RECOMPUTE=1", "-DMLDSA_VERSION=2"],
+              "secure-v2": ["-DMLDSA_RECOMPUTE=1", "-DMLDSA_SECURE=1", "-DMLDSA_VERSION=2"]}
+# ML-DSA modes: the three V1 modes plus the V2 builds (MLDSA_VERSION=2, lower
+# signing RAM). ML-KEM has no V2: its loops keep MODES.
+DMODES = ["recompute", "balanced", "secure", "recompute-v2", "secure-v2"]
+V2PAIRS = [("recompute", "recompute-v2"), ("secure", "secure-v2")]
 EXTERNAL_FRAME = 32  # assumed frame for libc calls (memcpy, memset, memcmp)
 
 
@@ -97,8 +104,8 @@ def build_m4(clang, src_dir, out_dir):
     base = [clang] + ARM_TARGET + ARM_FLAGS + inc
     jobs = [("fips202.o", "common/fips202.c", []), ("pqc_common.o", "common/pqc_common.c", []),
             ("arith.o", "mlkem/arith.c", []), ("mldsa_shared.o", "mldsa/mldsa_shared.c", [])]
-    for mode in MODES:
-        for ps in PS:
+    for mode in DMODES:
+        for ps in (PS if mode in MODES else ()):
             jobs.append((os.path.join(mode, "mlkem%s.o" % PSNUM[ps]), "mlkem/mlkem.c",
                          ["-DMLKEM_K=%d" % K[ps]] + MODE_DEFS[mode]))
         for ps in DPS:
@@ -181,8 +188,8 @@ def worst_case(fn, frames, calls, funcs, memo, stack=()):
 
 def m4_analysis(m4dir, objdump):
     out = {}
-    for mode in MODES:
-        for ps in PS:
+    for mode in DMODES:
+        for ps in (PS if mode in MODES else ()):
             objs = [os.path.join(m4dir, "arith.o"), os.path.join(m4dir, "fips202.o"),
                     os.path.join(m4dir, "pqc_common.o"),
                     os.path.join(m4dir, mode, "mlkem%s.o" % PSNUM[ps])]
@@ -254,7 +261,7 @@ def main():
         for r in doc["results"]:
             bench[(doc["mode"], r["ps"], r["op"])] = r
     dmeta = {}
-    for mode in MODES:
+    for mode in DMODES:
         path = os.path.join(bdir, "kpi_mldsa_%s.json" % mode)
         if not (a.reuse_bench and os.path.exists(path)):
             subprocess.run([man["bench_mldsa"][mode], "--iterations",
@@ -286,7 +293,7 @@ def main():
             qemu[mode] = doc
 
     dqemu = {}
-    for mode in MODES:
+    for mode in DMODES:
         path = os.path.join(qdir, "qemu_mldsa_%s.json" % mode)
         if os.path.exists(path):
             doc = json.load(open(path))
@@ -317,7 +324,7 @@ def main():
                     name = "mlkem%s.o" % PSNUM[ps]
                 host[(mode, ps)][name] = obj_size(objdump, o)
     dcommon = common[:2] + [o for o in re.split(r"[;,]", man["host_objects"].get("mldsa_common", "")) if o]
-    for mode in MODES:
+    for mode in DMODES:
         for ps in DPS:
             key = "mldsa_%s_%s" % (TAG[mode], DSANUM[ps])
             objs = [o for o in dcommon if "arith" not in os.path.basename(o)] + \
@@ -652,7 +659,7 @@ def main():
           "interface with a context, so the figure includes computing μ.\n")
         w("| Mode | Parameter set | keygen | sign | verify |")
         w("| --- | --- | ---: | ---: | ---: |")
-        for mode in MODES:
+        for mode in DMODES:
             for ps in DPS:
                 st = m4[(mode, ps)]["stack"]
                 w("| %s | %s | %s |" % (mode, ps, " | ".join(fmt_b(st[o]) for o in DOPS)))
@@ -662,7 +669,7 @@ def main():
     w("Measured peak stack on the host:\n")
     w("| Mode | Parameter set | keygen | sign | verify |")
     w("| --- | --- | ---: | ---: | ---: |")
-    for mode in MODES:
+    for mode in DMODES:
         for ps in DPS:
             w("| %s | %s | %s |" % (mode, ps, " | ".join(
                 fmt_b(bench[(mode, ps, o)]["stack_bytes"]) for o in DOPS)))
@@ -675,7 +682,7 @@ def main():
     w("| Mode | Parameter set | Operation | Library stack | Caller buffers | Total |")
     w("| --- | --- | --- | ---: | ---: | ---: |")
     dram = {}
-    for mode in MODES:
+    for mode in DMODES:
         for ps in DPS:
             pk, sk, sg = DSIZES[ps]
             bufs = {"keygen": pk + sk + 32, "sign": sk + sg + 32, "verify": pk + sg}
@@ -692,7 +699,7 @@ def main():
           "(shared with ML-KEM), `mldsa_shared.o` (NTT, μ) and its own object.\n")
         w("| Mode | Parameter set | Keccak and helpers | NTT and μ (mldsa_shared.o) | ML-DSA | Total flash |")
         w("| --- | --- | ---: | ---: | ---: | ---: |")
-        for mode in MODES:
+        for mode in DMODES:
             for ps in DPS:
                 o = m4[(mode, ps)]["objects"]
                 w("| %s | %s | %s | %s | %s | %s |" % (
@@ -712,7 +719,7 @@ def main():
       "generation and verification do not vary much.\n" % (cpu_name(), drec.get("iterations", 0)))
     w("| Mode | Parameter set | Operation | Mean | Median | Min | p95 | Max |")
     w("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |")
-    for mode in MODES:
+    for mode in DMODES:
         for ps in DPS:
             for op in DOPS:
                 r = bench[(mode, ps, op)]
@@ -735,7 +742,7 @@ def main():
           "the database's signing calls, and min and max show the spread.\n")
         w("| Mode | Vectors passed |")
         w("| --- | ---: |")
-        for mode in MODES:
+        for mode in DMODES:
             if mode in dqemu:
                 v = dqemu[mode]["vectors"]
                 w("| %s | %d of %d%s |" % (mode, v["passed"], v["total"],
@@ -745,7 +752,7 @@ def main():
         w("| Mode | Parameter set | Operation | Stack, measured (gcc) | Worst case (clang) | Instructions (median) | Min | Max |")
         w("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |")
         f = lambda v: "—" if v is None else format(v, ",")
-        for mode in MODES:
+        for mode in DMODES:
             if mode not in dqemu:
                 continue
             for ps in DPS:
@@ -767,6 +774,42 @@ def main():
                 if "mldsa" in k or k == "fwlib_common":
                     w("| `%s` | %s |" % (k, fmt_b(v["flash"])))
             w("")
+
+    w("### V1 and V2 (`MLDSA_VERSION`)\n")
+    w("V2 (`-DMLDSA_VERSION=2`, libraries `pqc_v2` and `pqc_v2_secure`) keeps the challenge c "
+      "as two 32-byte bit masks instead of its 1 KB NTT form, computes c·s2 and c·t0 one "
+      "coefficient at a time, writes the hints straight into the signature buffer, and keeps "
+      "the key-generation seeds out of the caller's frame. Outputs are byte-identical to V1; "
+      "the price is signing time. Only the recompute and secure modes have a V2.\n")
+    w("| Parameter set | Pair | KPI | Operation | V1 | V2 | V2 / V1 |")
+    w("| --- | --- | --- | --- | ---: | ---: | ---: |")
+    def v2_row(ps, pair, label, op, a, b, fmt):
+        ratio = ("%.2f×" % (b / a)) if a else "—"
+        w("| %s | %s | %s | %s | %s | %s | %s |" % (ps, pair, label, op, fmt(a), fmt(b), ratio))
+    for ps in DPS:
+        for v1, v2 in V2PAIRS:
+            pair = "%s → %s" % (v1, v2)
+            for op in DOPS:
+                if have_m4:
+                    v2_row(ps, pair, "Worst-case stack, Cortex-M4", op,
+                           m4[(v1, ps)]["stack"][op], m4[(v2, ps)]["stack"][op], fmt_b)
+            for op in DOPS:
+                if v1 in dqemu and v2 in dqemu and (ps, op) in dqemu[v2]["by"] \
+                        and (ps, op) in dqemu[v1]["by"]:
+                    v2_row(ps, pair, "Peak stack, Cortex-M4 under QEMU", op,
+                           dqemu[v1]["by"][(ps, op)]["stack_bytes"],
+                           dqemu[v2]["by"][(ps, op)]["stack_bytes"], fmt_b)
+            if v1 in dqemu and v2 in dqemu and (ps, "sign") in dqemu[v2]["by"]:
+                v2_row(ps, pair, "Instructions, Cortex-M4 under QEMU", "sign",
+                       dqemu[v1]["by"][(ps, "sign")]["insn_median"],
+                       dqemu[v2]["by"][(ps, "sign")]["insn_median"], lambda v: format(v, ","))
+            v2_row(ps, pair, "Mean time, host", "sign", bench[(v1, ps, "sign")]["us_mean"],
+                   bench[(v2, ps, "sign")]["us_mean"], lambda v: "%.0f µs" % v)
+            if have_m4:
+                v2_row(ps, pair, "Code size, Cortex-M4", "all",
+                       sum(v[0] for v in m4[(v1, ps)]["objects"].values()),
+                       sum(v[0] for v in m4[(v2, ps)]["objects"].values()), fmt_b)
+    w("")
 
     w("### Cost of the secure build (ML-DSA-65)\n")
     w("`MLDSA_SECURE=1` adds verify-after-sign (every signature is verified, with t1 recomputed "
@@ -839,7 +882,7 @@ def main():
                     r["ram_total_bytes"] = ram[(mode, ps, op)][2]
                 entry["ops"][op] = r
             js["results"].append(entry)
-    for mode in MODES:
+    for mode in DMODES:
         for ps in DPS:
             entry = {"mode": mode, "ps": ps, "ops": {},
                      "host_text_bytes": sum(v[0] for v in host[(mode, ps)].values())}

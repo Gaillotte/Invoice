@@ -577,7 +577,7 @@ def main():
                                  "%s/%s" % (r["group"], r["test"]), msg))
     failed = total - passed
     elapsed = time.time() - t_start
-    mode = re.search(r"mode=(\w+)", info).group(1) if "mode=" in info else "?"
+    mode = re.search(r"mode=([\w-]+)", info).group(1) if "mode=" in info else "?"
     tpi_v = statistics.median(tpi) if tpi else 1.0
     bstack = max(base_stack) if base_stack else 0
     bticks = min(base_ticks) if base_ticks else 0

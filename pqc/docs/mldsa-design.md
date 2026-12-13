@@ -20,6 +20,8 @@ This document describes how the library implements ML-DSA, the module-lattice di
 
 The stack is the same for all three sets within 130 bytes, because no buffer depends on k or l in recompute mode: only the hint bitmap (k·32 bytes) grows.
 
+**Version 2.** The library has two implementations of ML-DSA, chosen at compile time with `MLDSA_VERSION` (chapter 15). The figures above are those of V1, the default. V2 (`-DMLDSA_VERSION=2`) signs in **3,112 B** for every parameter set (−27% against V1) and generates keys in **2,592 B**, at the price of more signing time (on the emulated Cortex-M4, median signing instructions +38%, +25% and +6% for ML-DSA-44, -65 and -87); outputs are byte-identical, and verification is the same code. With V2, signing and verification need about the same RAM (3.1 KB and 3.0 KB).
+
 A reference-style implementation keeps the expanded matrix and every vector in RAM: 50 to 100 KB for signing. Published low-memory work on Cortex-M4 reached under 12 KB (Greconici, Kannwischer and Sprenkels, TCHES 2021) and under 7 KB for key generation and signing, under 3 KB for verification (Bos, Renes and Sprenkels, AFRICACRYPT 2022). This design signs in about 4 KB and verifies in under 3 KB for every parameter set, at the price of recomputing the matrix product twice per attempt.
 
 **Goals.**
@@ -61,7 +63,7 @@ The principle is the one of the ML-KEM part: **nothing that can be recomputed or
 | Signing | ĉ, acc, tmp (3 KB), hint bitmap (k·32 B), ρ″ (64 B), the c̃ hash state and one sampler state | w kept instead of acc: + (k − 1) KB |
 | Verification | acc, tmp (2 KB), c̃′ (≤ 64 B), the c̃ hash state and one sampler state | + NTT(z): l KB |
 
-Measured (worst-case) figures for every set and mode are in chapter 11.
+Measured (worst-case) figures for every set and mode are in chapter 11. V2 (chapter 15) removes ĉ and the hint bitmap from signing, and the seeds from key generation.
 
 **Caller buffers.** pk (1,312 / 1,952 / 2,592 B), sk (2,560 / 4,032 / 4,896 B) and the signature (2,420 / 3,309 / 4,627 B) belong to the caller. sk and pk are only read and may stay in flash. The message is never stored: it is absorbed into μ as it arrives.
 
@@ -83,6 +85,8 @@ ML-DSA adds:
 9. **Use the signature buffer as workspace.** c̃ and z are written into the signature during the attempt; the hints are kept as a k × 256-bit bitmap and encoded only once the attempt is accepted.
 10. **Absorb the message incrementally.** μ = H(tr ‖ M′, 64) is computed with `mldsa_mu_init_*`, `mldsa_mu_update` and `mldsa_mu_final`, so a message of any length needs 200 bytes of state.
 11. **Keep ĉ once per attempt.** c = SampleInBall(c̃) is transformed once (ĉ = NTT(c), 1 KB) and reused for c·s1, c·s2 and c·t0 of every row.
+
+*V2 reverses rule 11* (chapter 15): it keeps c as two 32-byte bit masks and computes c·s2 and c·t0 one coefficient at a time, and it writes the hints straight into the signature (rule 9) instead of a bitmap.
 
 *Deviation from the plan.* The plan proposed a sparse multiplication by c in the normal domain (c has only τ non-zero coefficients). The implementation instead stores ĉ and multiplies in the NTT domain: unpack one secret polynomial into tmp, NTT, pointwise product with ĉ, inverse NTT. This costs one extra 1 KB polynomial but is constant time without any care about the positions of c (a sparse product indexed by the positions of c must hide them, which costs a masked scan over all 256 positions for each of the τ terms), and it is faster: τ·n = 15,000 multiply-adds for the sparse product against about 2 × 1,024 butterflies plus 256 products for the NTT route.
 
@@ -210,6 +214,7 @@ int mldsa65_verify(const uint8_t *sig, size_t sig_len, const uint8_t *m, size_t 
 - Key generation takes ξ, and signing takes rnd: the random source is the caller's (a TRNG or an approved DRBG). Pass a fresh rnd for hedged signing; NULL selects deterministic signing.
 - The signature buffer must not be read unless the call returned 0: it is wiped on every error.
 - All functions are re-entrant and use no global state.
+- **Build switches** (compile `mldsa.c` once per parameter set): `MLDSA_PS` = 44, 65 or 87; `MLDSA_RECOMPUTE` = 1 (default) or 0 (balanced); `MLDSA_SECURE` = 0 or 1; `MLDSA_VERSION` = 1 (default) or 2 (chapter 15; V2 requires recompute mode, and V2 with `MLDSA_RECOMPUTE=0` is a build error). The API, the sizes and the outputs are the same in every combination: an application changes version by recompiling, not by changing code. CMake builds `pqc`, `pqc_balanced`, `pqc_secure` (V1) and `pqc_v2`, `pqc_v2_secure` (V2).
 
 # 11. Stack: estimates and measurements
 
@@ -230,6 +235,7 @@ The estimate counts the buffers of chapter 2 plus about 600 to 900 bytes for the
 The deepest path of ML-DSA-65 signing is mldsa65_sign → sign_any → mldsa65_sign_mu → sign_core (3,648 B: the three polynomials, the hint bitmap, ρ″ and the c̃ hash state) → expand_mask → shake256_seed → pqc_keccak_absorb → pqc_keccak_f1600. The budgets in `kpi_budgets.json` are these worst cases plus about 10%. The caller's buffers come on top (chapter 2.2): with both keys in RAM, ML-DSA-65 signing needs about 11.6 KB in total, of which the library's share is 4.3 KB.
 
 - The stack does not depend on the number of attempts or on the message length.
+- V2 (chapter 15) brings signing down to 3,112 B and key generation to 2,592 B for every set; verification is unchanged.
 - Balanced mode adds k − 1 KB to signing, l KB to verification and l KB to key generation.
 - The secure build adds the verify-after-sign pass (its own frame, after the signing core has returned) and the key-pair check; its peak is the larger of the two passes.
 
@@ -294,6 +300,7 @@ Signing time varies with the number of attempts: the minimum is one attempt, the
 | Fault simulation | 8 faults on ML-DSA-65 (chapter 13) | Baseline: all exploited; secure: all detected |
 | Cortex-M4 under QEMU | Every database vector on the firmware, three modes | 4,273 of 4,273 in each build |
 | KPI | Stack, code size, time; budgets in `kpi_budgets.json` | Budgets met |
+| V2 (`MLDSA_VERSION=2`) | The same vectors, 10,000 accumulated iterations, fault simulation, constant-time check and QEMU run, on the `pqc_v2` and `pqc_v2_secure` builds | All pass; same outputs as V1 |
 
 Pass rules per operation are in `testvectors/mldsa/README.md`: key generation must give pk and sk exactly; a valid signing vector must give the signature byte for byte and the signature must verify; an invalid one must be refused; verification must accept exactly the valid vectors.
 
@@ -302,6 +309,68 @@ Pass rules per operation are in `testvectors/mldsa/README.md`: key generation mu
 - the κ increment by l per attempt: any vector that needs more than one attempt (most);
 - the hint encoding (positions per row, cumulative counts, zero padding): ACVP sigGen and Wycheproof verification;
 - the final-standard changes from the 2023 draft (context string and domain separator in μ, the 64-byte tr, the c̃ length λ/4): ACVP FIPS204 vectors, which follow the final standard.
+
+# 15. Version 2: less signing RAM (`MLDSA_VERSION=2`)
+
+V1 is the implementation described in chapters 2 to 14. V2 is a second implementation in the same source file, selected at compile time; V1 remains the default and is unchanged. The two give byte-identical keys and signatures (every database vector and the 10,000-iteration CCTV hash pass on both), and they have the same API, the same security level and the same constant-time and fault-detection properties. V2 trades signing time for RAM.
+
+```sh
+cc -DMLDSA_PS=65 -DMLDSA_VERSION=2 ... -c src/mldsa/mldsa.c   # or link pqc_v2 / pqc_v2_secure
+```
+
+V2 exists for recompute mode and the secure build. Balanced mode keeps w on the stack to save time, which is the opposite trade, so `MLDSA_VERSION=2` with `MLDSA_RECOMPUTE=0` stops the build with an `#error`.
+
+## 15.1 What V2 removes
+
+| Buffer in V1 | Size (ML-DSA-65) | V2 |
+| --- | ---: | --- |
+| ĉ = NTT(c), kept for the attempt | 1,024 B | c kept as two 32-bit-word masks (64 B): `nz` (coefficient ≠ 0) and `neg` (coefficient = −1) |
+| Hint bitmap, k × 256 bits | 192 B (k·32) | Hints written straight into the h field of the signature buffer |
+| Key-generation seeds (ρ, ρ′, K) in `keygen_core` | 128 B | Derived in a separate non-inlined function whose Keccak state is gone before the matrix work; only ρ′ (64 B) is kept, ρ is read back from sk |
+
+**Signing frame:** 3,648 B → 2,504 B (clang, Cortex-M4). **Key-generation frame:** 2,472 B → 2,200 B. Verification already regenerates c per row (chapter 7) and is the same code in both versions.
+
+## 15.2 How signing works without ĉ
+
+**Challenge.** c = SampleInBall(c̃) is generated into acc, which is free at that point, and packed into the two masks.
+
+**z pass (c·s1).** acc is free during this pass in recompute mode, so ĉ = NTT(c) is rebuilt in acc and the NTT route of V1 is used unchanged: for each r, tmp = s1[r], NTT, product with ĉ, inverse NTT, add y[r].
+
+**Second pass (c·s2, c·t0).** acc now holds w_i, so there is no room for ĉ. Each coefficient of c·s2[i] and c·t0[i] is computed exactly in ℤ[X]/(X^256 + 1) by `c_mul_coef`:
+
+(c·a)[m] = Σ_{i ≤ m} c_i · a[m − i] − Σ_{i > m} c_i · a[m − i + 256]
+
+The loop runs over all 256 positions of c whatever their value, reads c_i from the masks with shifts and multiplies (c_i = nz − 2·(nz ∧ neg)), and the sign of the wrap-around depends only on the public indices i and m. The memory addresses and the time are independent of c, s2 and t0. In the secure build each row's products start at a random coefficient (shuffling, as V1's NTT products do). With |c_i| ≤ 1, |s2| ≤ η and |t0| ≤ 2^12, every partial sum stays below 2^21 in absolute value: no reduction is needed.
+
+**Hints.** h_i[n] = MakeHint(−c·t0, w − c·s2 + c·t0) is computed as in V1, then stored with `hint_put`: the position n goes into slot `cnt` of the h field with a masked write to every one of the ω slots, so neither the slot index (the running hint count, secret until acceptance) nor the bit appears in the address pattern. A count beyond ω writes nothing and rejects the attempt anyway. After each row, the cumulative count goes into h[ω + i]. The h field is cleared at the start of every second pass, so a rejected attempt leaves nothing behind.
+
+**Accepted attempt.** The h field is already in its final FIPS 204 encoding (positions per row, zero padding, cumulative counts): no encoding step remains. It is declassified at that point, as in V1.
+
+**Cost.** `c_mul_coef` costs n = 256 multiply-adds per coefficient, so 2·k·65,536 per second pass, against 2·k NTT-domain multiplications (two transforms each) in V1. On the host this makes signing 10 to 25% slower (mean over many messages), on the emulated Cortex-M4 6 to 38% (section 15.3); the second pass runs only for attempts that pass the z check. Key generation and verification are not slower.
+
+## 15.3 Measurements
+
+| ML-DSA-65, Cortex-M4 worst case (clang) | V1 recompute | V2 recompute | V1 secure | V2 secure |
+| --- | ---: | ---: | ---: | ---: |
+| Key generation, stack | 2,864 B | 2,592 B | 2,880 B | 2,616 B |
+| Signing, stack | 4,256 B | 3,112 B | 4,264 B | 3,336 B |
+| Verification, stack | 2,960 B | 2,960 B | 3,304 B | 3,304 B |
+| Code (flash), with Keccak | 8,510 B | 8,660 B | 9,652 B | 9,808 B |
+| Signing, host mean time | 10.3 ms | 12.2 ms | 11.9 ms | 14.0 ms |
+
+The signing stack of V2 is 3,112 B for ML-DSA-44, -65 and -87 alike: nothing that remains depends on k or l. In the secure build, the peak of V2 signing is the verify-after-sign pass (3,336 B), no longer the signing core.
+
+Measured on the emulated Cortex-M4 (gcc firmware, all 4,273 vectors pass on both V2 builds):
+
+| Set | Peak stack sign, V1 → V2 | Peak stack keygen, V1 → V2 | Signing instructions (median), V1 → V2 | Ratio |
+| --- | ---: | ---: | ---: | ---: |
+| ML-DSA-44 | 4,096 → 3,024 B | 2,808 → 2,528 B | 58.9 M → 81.0 M | 1.38× |
+| ML-DSA-65 | 4,160 → 3,024 B | 2,808 → 2,528 B | 143.0 M → 178.9 M | 1.25× |
+| ML-DSA-87 | 4,224 → 3,024 B | 2,808 → 2,528 B | 185.5 M → 197.4 M | 1.06× |
+
+The relative cost is highest for ML-DSA-44, whose attempts are cheap (small matrix) while the coefficient-wise products cost the same per row for every set. Key generation and verification take the same number of instructions in both versions (within 0.1%).
+
+**When to choose V2.** When signing sets the device's peak RAM and 1.1 KB matters more than a quarter more signing time. With V2, signing no longer needs more RAM than verification, so a device that both signs and verifies needs about 3.1 KB of library stack in total (plus the caller's buffers). Two further steps were considered and left out of V2: splitting the NTT so that only half-polynomials are held, and streaming the signature out instead of keeping it in a caller buffer (with keys stored as seeds). They cost much more time or change the API.
 
 # Appendix A. Sizes and parameters
 

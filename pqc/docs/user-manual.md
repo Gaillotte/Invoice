@@ -132,13 +132,15 @@ int key_exchange_demo(void)
 
 ## 2.6 Linking on a PC
 
-The build makes three static libraries in the build folder, each containing all parameter sets:
+The build makes five static libraries in the build folder, each containing all parameter sets:
 
 | Library | Mode |
 | --- | --- |
 | `pqc` (`libpqc.a` or `pqc.lib`) | Recompute (default, least RAM) |
 | `pqc_balanced` | Balanced (faster, more RAM) |
 | `pqc_secure` | Secure build (recompute mode with the countermeasures) |
+| `pqc_v2` | Recompute mode with ML-DSA V2 (`MLDSA_VERSION=2`, less signing RAM, section 10.5); ML-KEM as in `pqc` |
+| `pqc_v2_secure` | Secure build with ML-DSA V2; ML-KEM as in `pqc_secure` |
 
 To use the library in another project, either link one of these libraries and add `include/` to the include path, or add the three source files to your own build as described in section 2.7. By hand:
 
@@ -486,6 +488,7 @@ arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -Os -std=c99 -Iinclude -Isrc/common -I
 | --- | --- | --- |
 | `MLDSA_PS` | 44, 65 or 87 (required) | Parameter set; compile `mldsa.c` once per set you need |
 | `MLDSA_RECOMPUTE` | 1 (default) or 0 | Recompute or balanced mode (section 10.5) |
+| `MLDSA_VERSION` | 1 (default) or 2 | Implementation version (section 10.5). V2 needs `MLDSA_RECOMPUTE=1`: V2 with balanced mode is a build error |
 | `MLDSA_SECURE` | 0 (default) or 1 | Secure build: verify-after-sign, hardened verification, key-pair check, control-flow counters, shuffling, delays. Needs `pqc_platform_random32` and `pqc_platform_fault`. Single countermeasures: `MLDSA_CM_*` in `src/mldsa/mldsa_secure.h` |
 | `MLDSA_MAX_ATTEMPTS` | 1000 | Signing attempts before `MLDSA_ERR_ATTEMPTS` |
 
@@ -498,6 +501,16 @@ arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -Os -std=c99 -Iinclude -Isrc/common -I
 
 Balanced mode keeps w during signing (and NTT(s1), NTT(z) in key generation and verification): signing is 2 to 2.6 times faster for 5 KB more stack. Key generation and verification gain under 10%.
 
+**V1 or V2.** `MLDSA_VERSION` chooses between two implementations of the same algorithm at compile time. V1 (the default) is the one described above. V2 lowers the RAM of signing and key generation further and costs signing time:
+
+| ML-DSA-65, Cortex-M4 worst case | V1 recompute | V2 recompute (`pqc_v2`) | V1 secure | V2 secure (`pqc_v2_secure`) |
+| --- | ---: | ---: | ---: | ---: |
+| Stack, keygen / sign / verify | 2,864 / 4,256 / 2,960 B | 2,592 / 3,112 / 2,960 B | 2,880 / 4,264 / 3,304 B | 2,616 / 3,336 / 3,304 B |
+| Signing time, host mean | 10.3 ms | 12.2 ms | 11.9 ms | 14.0 ms |
+| Instructions, median signature (QEMU) | 143 M | 179 M | 167 M | 206 M |
+
+V2 keeps the challenge c as 64 bytes of bit masks instead of its 1 KB NTT form, computes c·s2 and c·t0 one coefficient at a time and writes the hints straight into the signature buffer. Keys and signatures are byte-identical to V1, verification is the same code, and the API does not change: switch by recompiling with `-DMLDSA_VERSION=2` or by linking `pqc_v2` instead of `pqc`. V2 is not available with balanced mode (a build error), because balanced mode spends RAM to save time. Choose V2 when signing sets your peak RAM; the design document, chapter 15, has the details.
+
 ## 10.6 Tests
 
 | Test | Label | What it checks | Time |
@@ -507,7 +520,11 @@ Balanced mode keeps w during signing (and NTT(s1), NTT(z) in key generation and 
 | `mldsa_vectors_balanced`, `mldsa_vectors_secure` | `mldsa;vectors` | All vectors, 100 accumulated iterations | 10-20 s |
 | `fault_sim_mldsa_baseline`, `fault_sim_mldsa_secure` | `mldsa;fault` | 8 simulated faults: exploited in the baseline, detected in the secure build | < 1 s |
 | `ct_check_mldsa`, `ct_sanity_mldsa`, `ct_check_mldsa_secure` | `mldsa;ct` | Valgrind constant-time check and its negative control (Linux) | 1 s |
-| `qemu_mldsa_recompute`, `_balanced`, `_secure` | `qemu` | All vectors on the emulated Cortex-M4 | 2-4 min |
+| `mldsa_vectors_recompute_v2` | `mldsa;vectors` | V2 build: all vectors plus `PQC_MLDSA_ACCUMULATED` accumulated iterations | 10 s (100) to 8 min (10,000) |
+| `mldsa_vectors_secure_v2` | `mldsa;vectors` | V2 secure build: all vectors, 100 accumulated iterations | 20 s |
+| `fault_sim_mldsa_v2_baseline`, `fault_sim_mldsa_v2_secure` | `mldsa;fault` | The 8 faults on the V2 builds | < 1 s |
+| `ct_check_mldsa_v2`, `ct_check_mldsa_v2_secure` | `mldsa;ct` | Constant-time check of the V2 builds (Linux) | 1 s |
+| `qemu_mldsa_recompute`, `_balanced`, `_secure`, `_recompute_v2`, `_secure_v2` | `qemu` | All vectors on the emulated Cortex-M4 (the V2 tests use `fw_recompute_v2.elf` and `fw_secure_v2.elf`) | 2-5 min |
 
 Run only the ML-DSA tests with `ctest --preset linux-gcc -L mldsa`. The runner can be called directly:
 

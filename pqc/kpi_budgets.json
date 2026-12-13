@@ -7,6 +7,8 @@
     "ML-DSA-65: the measured Cortex-M4 worst case of the first implementation",
     "plus about 10% (recompute 2.9 / 4.3 / 3.0 KB, balanced 8.0 / 9.4 / 8.1 KB,",
     "secure 2.9 / 4.3 / 3.3 KB).",
+    "ML-DSA V2 (MLDSA_VERSION=2), ML-DSA-65: measured worst case plus about 10%",
+    "(recompute-v2 2.6 / 3.1 / 3.0 KB, secure-v2 2.6 / 3.3 / 3.3 KB).",
     "Edit to match your target; parameter sets or modes left out are not checked.",
     "code_flash_bytes, if set, is checked against the Thumb-2 .text of one",
     "parameter set (Keccak + arithmetic + that set's ML-KEM object)."
@@ -17,9 +19,11 @@
       "balanced":  {"keygen": 1024, "encaps": 2560, "decaps": 2688}
     },
     "ML-DSA-65": {
-      "recompute": {"keygen": 3200, "sign": 4700, "verify": 3300},
-      "balanced":  {"keygen": 8800, "sign": 10300, "verify": 8900},
-      "secure":    {"keygen": 3200, "sign": 4700, "verify": 3700}
+      "recompute":    {"keygen": 3200, "sign": 4700, "verify": 3300},
+      "balanced":     {"keygen": 8800, "sign": 10300, "verify": 8900},
+      "secure":       {"keygen": 3200, "sign": 4700, "verify": 3700},
+      "recompute-v2": {"keygen": 2900, "sign": 3450, "verify": 3300},
+      "secure-v2":    {"keygen": 2900, "sign": 3700, "verify": 3700}
     }
   },
   "code_flash_bytes": null
