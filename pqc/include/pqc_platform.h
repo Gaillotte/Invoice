@@ -38,6 +38,7 @@ void pqc_platform_fault(int where);
 #define PQC_FAULT_REDUNDANCY  4  /* two executions of the same step disagree */
 #define PQC_FAULT_FLOW        5  /* the control-flow step counter is wrong */
 #define PQC_FAULT_PCT         6  /* pairwise consistency test failed after keygen */
+#define PQC_FAULT_VERIFY      7  /* ML-DSA: the new signature failed verify-after-sign */
 
 #ifdef __cplusplus
 }

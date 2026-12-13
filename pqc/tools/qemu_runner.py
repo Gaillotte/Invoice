@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the test-vector database on the Cortex-M4 firmware, under QEMU or on a board.
+"""Run a test-vector database (ML-KEM, or ML-DSA with --alg mldsa) on the Cortex-M4 firmware, under QEMU or on a board.
 
 The firmware (target/fw_main.c) executes one library call per request and
 answers with the result, the peak stack and a tick count. This script turns
@@ -38,8 +38,12 @@ OP_INFO, OP_KEYGEN, OP_ENCAPS, OP_DECAPS, OP_CHECK_EK, OP_CHECK_DK, OP_CALIBRATE
     OP_EXIT = range(9)
 OP_NAMES = {OP_KEYGEN: "keygen", OP_ENCAPS: "encaps", OP_DECAPS: "decaps",
             OP_CHECK_EK: "check_ek", OP_CHECK_DK: "check_dk"}
+OP_DSA_KEYGEN, OP_DSA_SIGN, OP_DSA_VERIFY = 10, 11, 12
+DPS = ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]
+DSA_OP_NAMES = {OP_DSA_KEYGEN: "keygen", OP_DSA_SIGN: "sign", OP_DSA_VERIFY: "verify"}
+IFACE = {"internal": 0, "pure": 1, "prehash": 2, "mu": 3}
 KEEP = None            # field value meaning "the value kept on the device"
-FIELD_CAP = 4096       # firmware input buffer
+FIELD_CAP = 8192       # firmware input buffer
 BATCH_ADDR = 0x21000000
 BATCH_MAX = 15 << 20   # PSRAM is 16 MB
 CAL_N = (100000, 300000)
@@ -202,6 +206,77 @@ def plan(r):
     return False, False, "unknown operation " + op
 
 
+def plan_mldsa(r):
+    """ML-DSA vector -> (requests, check) or (passed, harness, message); same
+    rules as tests/run_vectors_mldsa.c."""
+    ps = DPS.index(r["ps"])
+    valid = r["expected"] == "valid"
+    op = r["op"]
+    for col in ("pk", "sk", "msg", "sig"):
+        if r[col] is not None and len(r[col]) > FIELD_CAP:
+            return False, False, "input larger than the firmware buffer"
+    if op == "keygen":
+        def check(resp):
+            st, f = resp[0]
+            if st:
+                return False, "keygen returned %d" % st
+            if sha3(r["pk"]) != f[0]:
+                return False, "pk differs"
+            if sha3(r["sk"]) != f[1]:
+                return False, "sk differs"
+            return True, ""
+        return [(OP_DSA_KEYGEN, ps, (r["xi"],))], check
+    iface = r["iface"]
+    m = {"internal": r["msg"], "pure": r["msg"], "prehash": r["ph"], "mu": r["mu"]}[iface]
+    msg_fields = (b(m), b(r["ctx"]), b(r["oid"]))
+    ifb = bytes([IFACE[iface]])
+    if op == "verify":
+        def check(resp):
+            st, _ = resp[0]
+            ok = (st == 0) if valid else (st != 0)
+            return ok, "" if ok else "verify returned %d, expected %s" % (st, r["expected"])
+        return [(OP_DSA_VERIFY, ps, (ifb, b(r["pk"])) + msg_fields + (b(r["sig"]),))], check
+    # sign and full
+    rnd = b"" if r["det"] else b(r["rnd"])
+    reqs = []
+    if r["kf"] == "seed":
+        if r["xi"] is None or len(r["xi"]) != 32:
+            ok = not valid
+            return ok, True, "" if ok else "xi missing or wrong length"
+        reqs.append((OP_DSA_KEYGEN, ps, (r["xi"],)))
+        key = KEEP
+    else:
+        key = b(r["sk"])
+    reqs.append((OP_DSA_SIGN, ps, (ifb, key) + msg_fields + (rnd,)))
+    verify = valid and (r["kf"] == "seed" or r["pk"] is not None)
+    if verify:
+        pk = KEEP if r["kf"] == "seed" else r["pk"]
+        reqs.append((OP_DSA_VERIFY, ps, (ifb, pk) + msg_fields + (KEEP,)))
+
+    def check(resp):
+        i = 0
+        if r["kf"] == "seed":
+            st, f = resp[0]
+            if st:
+                return False, "keygen returned %d" % st
+            if r["pk"] is not None and sha3(r["pk"]) != f[0]:
+                return False, "pk derived from xi differs"
+            if r["sk"] is not None and sha3(r["sk"]) != f[1]:
+                return False, "sk derived from xi differs"
+            i = 1
+        st, f = resp[i]
+        if not valid:
+            return st != 0, "" if st != 0 else "invalid input accepted for signing"
+        if st:
+            return False, "sign returned %d" % st
+        if r["sig"] is not None and sha3(r["sig"]) != f[0]:
+            return False, "signature differs"
+        if verify and resp[i + 1][0]:
+            return False, "own signature rejected (%d)" % resp[i + 1][0]
+        return True, ""
+    return reqs, check
+
+
 # ------------------------------------------------------------------ links
 def free_port():
     s = socket.socket()
@@ -359,6 +434,8 @@ def main():
     ap.add_argument("--elf", required=True, help="firmware ELF (ignored with --serial)")
     ap.add_argument("--map", help="linker map, for code size")
     ap.add_argument("--db", required=True)
+    ap.add_argument("--alg", choices=["mlkem", "mldsa"], default="mlkem",
+                    help="which database and firmware operations (default mlkem)")
     ap.add_argument("--qemu", default="qemu-system-arm")
     ap.add_argument("--machine", default="mps2-an386")
     ap.add_argument("--link", choices=["batch", "uart"], default="batch")
@@ -376,18 +453,31 @@ def main():
     t_start = time.time()
 
     con = sqlite3.connect(a.db)
-    rows = con.execute(
-        "SELECT v.id, s.name, v.parameter_set, v.operation, coalesce(v.key_format,''),"
-        " v.expected_result, coalesce(v.src_group,''), coalesce(v.src_test,''),"
-        " coalesce(v.reason,''), v.d, v.z, v.seed, v.m, v.ek, v.dk, v.c, v.k"
-        " FROM vectors v JOIN sources s ON s.id = v.source_id ORDER BY v.id").fetchall()
-    keys = ["id", "source", "ps", "op", "kf", "expected", "group", "test", "reason",
-            "d", "z", "seed", "m", "ek", "dk", "c", "k"]
+    if a.alg == "mldsa":
+        global PS, OP_NAMES, plan
+        PS, OP_NAMES, plan = DPS, DSA_OP_NAMES, plan_mldsa
+        blobs = ["xi", "pk", "sk", "msg", "ctx", "rnd", "mu", "oid", "ph", "sig"]
+        rows = con.execute(
+            "SELECT v.id, s.name, v.parameter_set, v.operation, coalesce(v.key_format,''),"
+            " v.expected_result, coalesce(v.src_group,''), coalesce(v.src_test,''),"
+            " coalesce(v.reason,''), coalesce(v.interface,''), coalesce(v.deterministic,1), "
+            + ", ".join("v." + x for x in blobs) +
+            " FROM vectors v JOIN sources s ON s.id = v.source_id ORDER BY v.id").fetchall()
+        keys = ["id", "source", "ps", "op", "kf", "expected", "group", "test", "reason",
+                "iface", "det"] + blobs
+    else:
+        blobs = ["d", "z", "seed", "m", "ek", "dk", "c", "k"]
+        rows = con.execute(
+            "SELECT v.id, s.name, v.parameter_set, v.operation, coalesce(v.key_format,''),"
+            " v.expected_result, coalesce(v.src_group,''), coalesce(v.src_test,''),"
+            " coalesce(v.reason,''), v.d, v.z, v.seed, v.m, v.ek, v.dk, v.c, v.k"
+            " FROM vectors v JOIN sources s ON s.id = v.source_id ORDER BY v.id").fetchall()
+        keys = ["id", "source", "ps", "op", "kf", "expected", "group", "test", "reason"] + blobs
     step = a.sample if a.sample > 1 else 1
     vectors = []
     for row in rows[::step]:
         r = dict(zip(keys, row))
-        for k in ("d", "z", "seed", "m", "ek", "dk", "c", "k"):
+        for k in blobs:
             if r[k] is not None:
                 r[k] = bytes(r[k])
         vectors.append(r)
@@ -507,7 +597,7 @@ def main():
             })
     sizes = map_sizes(a.map) if a.map and os.path.exists(a.map) else {}
     where = "board on %s" % a.serial if a.serial else "QEMU %s" % a.machine
-    doc = {"mode": mode, "info": info, "where": where, "link": "serial" if a.serial else a.link,
+    doc = {"alg": a.alg, "mode": mode, "info": info, "where": where, "link": "serial" if a.serial else a.link,
            "icount": not a.no_icount and not a.serial, "ticks_per_insn": tpi_v,
            "stack_baseline_bytes": bstack,
            "vectors": {"total": total, "passed": passed, "failed": failed, "harness": harness,
@@ -520,7 +610,7 @@ def main():
 
     md = []
     w = md.append
-    w("## Cortex-M4 (%s), mode: %s\n" % (where, mode))
+    w("## Cortex-M4 (%s), %s, mode: %s\n" % (where, "ML-DSA" if a.alg == "mldsa" else "ML-KEM", mode))
     w("%s: **%d of %d vectors passed, %d failed** (%.0f s%s).\n" % (
         "All vectors passed" if not failed else "Result", passed, total, failed, elapsed,
         "" if step == 1 else ", every %dth vector" % step))

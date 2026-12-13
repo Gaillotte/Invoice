@@ -7,6 +7,7 @@
  *                                    (verification) and NTT(s1) (key
  *                                    generation) on the stack; faster
  *   MLDSA_MAX_ATTEMPTS               signing attempts before giving up
+ *   MLDSA_SECURE = 0 (default) or 1  countermeasures (src/mldsa/mldsa_secure.h)
  *
  * Streaming rules (docs/mldsa-design.pdf):
  *   - the matrix A is never stored: each entry is sampled from SHAKE128 and
@@ -23,6 +24,7 @@
 #include "mldsa.h"
 #include "mldsa_arith.h"
 #include "fips202.h"
+#include "mldsa_secure.h"
 
 #ifndef MLDSA_PS
 #error "define MLDSA_PS = 44, 65 or 87"
@@ -107,6 +109,32 @@ typedef char sig_size_ok[(SIG_H + OMEGA + K == SIG_BYTES) ? 1 : -1];
 #define NOINLINE __attribute__((noinline))
 #else
 #define NOINLINE
+#endif
+
+#if MLDSA_CM_FAULT_ANY
+static inline uint32_t nz32(uint32_t x) { return (x | (0u - x)) >> 31; }
+#endif
+
+#if MLDSA_CM_RNG_ANY
+static uint32_t rnd32(void) { return pqc_platform_random32(); }
+#endif
+#if MLDSA_CM_DELAY
+/* Random delay (CM-S06): 0..MLDSA_CM_DELAY_MAX empty iterations. */
+static void cm_delay(void)
+{
+  volatile uint32_t n = rnd32() & MLDSA_CM_DELAY_MAX;
+  while (n) n--;
+}
+#define DELAY() cm_delay()
+#else
+#define DELAY() ((void)0)
+#endif
+/* Random start offset for coefficient loops (CM-S05); 0 without shuffling.
+ * The offset is public: it hides which step handles which coefficient. */
+#if MLDSA_CM_SHUFFLE
+#define SHUF_OFF(m) (rnd32() & (m))
+#else
+#define SHUF_OFF(m) 0u
 #endif
 
 /* --------------------------------------------------------- bit packing */
@@ -247,6 +275,7 @@ static NOINLINE void sample_in_ball(int32_t c[N], const uint8_t *ctilde)
   for (unsigned i = 0; i < N; i++) c[i] = 0;
   for (unsigned i = N - TAU; i < N; i++) {
     uint32_t j, rej;
+    if (MLDSA_FI(FI_SIB_ABORT)) break; /* fault simulation only */
     do {
       j = keccak_squeeze_byte(&k);
       rej = (uint32_t)(i - j) >> 31; /* j > i */
@@ -303,17 +332,26 @@ static int32_t use_hint(int32_t a, unsigned h)
 #endif
 }
 
-/* Packs W1_BITS-bit values into bytes for the c-tilde hash. */
+/* Packs fixed-width values into bytes and absorbs them into a hash: w1 for
+ * c-tilde (W1_BITS) and, in the secure build, t1 for H(pk) (10 bits). */
 typedef struct {
   keccak_t *k;
   uint32_t buf;
-  unsigned nb;
+  unsigned nb, bits;
 } w1_sink;
+
+static void sink_init(w1_sink *s, keccak_t *k, unsigned bits)
+{
+  s->k = k;
+  s->buf = 0;
+  s->nb = 0;
+  s->bits = bits;
+}
 
 static void w1_put(w1_sink *s, int32_t v)
 {
   s->buf |= (uint32_t)v << s->nb;
-  s->nb += W1_BITS;
+  s->nb += s->bits;
   while (s->nb >= 8) {
     uint8_t b = (uint8_t)s->buf;
     pqc_keccak_absorb(s->k, &b, 1);
@@ -325,13 +363,60 @@ static void w1_put(w1_sink *s, int32_t v)
 /* r_hat[n] = r_hat[n] * c_hat[n] * 2^-32, then back to the normal domain. */
 static void mul_c(int32_t r[N], const int32_t chat[N])
 {
+  unsigned off = SHUF_OFF(N - 1);
   mldsa_ntt(r);
-  for (unsigned n = 0; n < N; n++) r[n] = mldsa_mont((int64_t)r[n] * chat[n]);
+  for (unsigned t = 0; t < N; t++) {
+    unsigned n = (t + off) & (N - 1);
+    r[n] = mldsa_mont((int64_t)r[n] * chat[n]);
+  }
   mldsa_invntt_tomont(r);
 }
 
+#if MLDSA_CM_VERIFY || MLDSA_CM_PCT
+/* Row i of t1 recomputed from the secret key (A s1 + s2, then Power2Round):
+ * acc = t1_i, which is public. tmp is scratch. */
+static void t1_row(int32_t acc[N], int32_t tmp[N], const uint8_t *sk, unsigned i)
+{
+  for (unsigned j = 0; j < L; j++) {
+    unpack_eta(tmp, sk + SK_S1 + (size_t)j * POLY_ETA);
+    mldsa_ntt(tmp);
+    mat_acc(acc, sk, i, j, tmp, j == 0);
+  }
+  mldsa_poly_reduce(acc);
+  mldsa_invntt_tomont(acc);
+  unpack_eta(tmp, sk + SK_S2 + (size_t)i * POLY_ETA);
+  for (unsigned n = 0; n < N; n++) {
+    int32_t t = mldsa_freeze(acc[n] + tmp[n]);
+    acc[n] = (t + (1 << (MLDSA_D - 1)) - 1) >> MLDSA_D;
+  }
+  PQC_DECLASSIFY(acc, sizeof(int32_t) * N);
+}
+#endif
+
+#if MLDSA_CM_FAULT_ANY
+/* Common fault response: wipe the output, tell the platform, report. The
+ * alarm word has one bit per check (1 << PQC_FAULT_*). */
+static int fault_out(uint32_t alarm, uint8_t *o, size_t n)
+{
+  int where = 1;
+  while (where < 31 && !(alarm & (1u << where))) where++;
+  if (o) pqc_wipe(o, n);
+  pqc_platform_fault(where);
+  return MLDSA_ERR_FAULT;
+}
+/* Checked twice: one skipped branch does not let a fault through. The alarm
+ * is 0 in every fault-free run, so revealing it leaks nothing. */
+#define ALARM_CHECK(alarm, o, n)                                   \
+  do {                                                             \
+    PQC_DECLASSIFY((const void *)&(alarm), sizeof(alarm));         \
+    if (alarm) return fault_out((alarm), (o), (n));                \
+    if (alarm) return fault_out((alarm), (o), (n));                \
+  } while (0)
+#define ABIT(w) (1u << (w))
+#endif
+
 /* ------------------------------------------------------------- KeyGen */
-int FN(keypair_internal)(uint8_t pk[PK_BYTES], uint8_t sk[SK_BYTES], const uint8_t xi[32])
+static NOINLINE void keygen_core(uint8_t pk[PK_BYTES], uint8_t sk[SK_BYTES], const uint8_t xi[32])
 {
   uint8_t seeds[128]; /* rho (32) | rho' (64) | K (32) */
   uint8_t kl[2] = {K, L};
@@ -381,6 +466,7 @@ int FN(keypair_internal)(uint8_t pk[PK_BYTES], uint8_t sk[SK_BYTES], const uint8
     unpack_eta(tmp, sk + SK_S2 + (size_t)i * POLY_ETA);
     for (unsigned n = 0; n < N; n++) {
       int32_t t = mldsa_freeze(acc[n] + tmp[n]);
+      if (n == 0 && MLDSA_FI(FI_KEYGEN_T)) t ^= 1 << 20; /* fault simulation only */
       int32_t t1 = (t + (1 << (MLDSA_D - 1)) - 1) >> MLDSA_D;
       int32_t t0 = t - (t1 << MLDSA_D);
       PQC_DECLASSIFY(&t1, sizeof t1); /* t1 is the public key */
@@ -395,6 +481,45 @@ int FN(keypair_internal)(uint8_t pk[PK_BYTES], uint8_t sk[SK_BYTES], const uint8
   pqc_wipe(tmp, sizeof tmp);
 #if !MLDSA_RECOMPUTE
   pqc_wipe(s1hat, sizeof s1hat);
+#endif
+}
+
+#if MLDSA_CM_PCT
+/* Key-pair consistency check (CM-F05): t1 recomputed from s1 and s2 must be
+ * the t1 in pk, and H(pk) must be the tr in sk. A full sign-then-verify test
+ * would need a second signature-sized buffer; this check catches the same
+ * faults in key generation (any corrupted s1, s2, t or packing). The
+ * application can add a FIPS 140-3 sign/verify self-test with its own
+ * buffer. */
+static NOINLINE uint32_t pk_check(const uint8_t *pk, const uint8_t *sk)
+{
+  int32_t acc[N], tmp[N];
+  uint8_t tr[64];
+  uint32_t d = 0, rows = 0;
+  for (unsigned n = 0; n < 32; n++) d |= (uint32_t)(pk[n] ^ sk[n]);
+  for (unsigned i = 0; i < K; i++, rows++) {
+    t1_row(acc, tmp, sk, i);
+    for (unsigned n = 0; n < N; n++)
+      d |= get_bits(pk + 32, ((size_t)i * N + n) * 10, 10) ^ (uint32_t)acc[n];
+  }
+  mldsa_tr_from_pk(tr, pk, PK_BYTES);
+  for (unsigned n = 0; n < 64; n++) d |= (uint32_t)(tr[n] ^ sk[64 + n]);
+  d |= rows ^ K;
+  pqc_wipe(acc, sizeof acc);
+  pqc_wipe(tmp, sizeof tmp);
+  return nz32(d);
+}
+#endif
+
+int FN(keypair_internal)(uint8_t pk[PK_BYTES], uint8_t sk[SK_BYTES], const uint8_t xi[32])
+{
+  keygen_core(pk, sk, xi);
+#if MLDSA_CM_PCT
+  {
+    volatile uint32_t alarm = pk_check(pk, sk) << PQC_FAULT_PCT;
+    if (alarm) pqc_wipe(sk, SK_BYTES);
+    ALARM_CHECK(alarm, pk, PK_BYTES);
+  }
 #endif
   return 0;
 }
@@ -427,6 +552,9 @@ static NOINLINE int sign_core(uint8_t sig[SIG_BYTES], const uint8_t mu[64], cons
   keccak_t hc;
   unsigned kappa = 0;
   int ret = MLDSA_ERR_ATTEMPTS;
+#if MLDSA_CM_HARDENED
+  unsigned rows_z = 0, rows_h = 0; /* loop completion (CM-F04) */
+#endif
 
   /* rho'' = H(K || rnd || mu, 64) */
   pqc_keccak_init(&hc, SHAKE256_RATE);
@@ -441,11 +569,10 @@ static NOINLINE int sign_core(uint8_t sig[SIG_BYTES], const uint8_t mu[64], cons
 
     /* w = A NTT(y); w1 = HighBits(w) hashed row by row into c-tilde. */
     w1_sink ws;
+    DELAY();
     pqc_keccak_init(&hc, SHAKE256_RATE);
     pqc_keccak_absorb(&hc, mu, 64);
-    ws.k = &hc;
-    ws.buf = 0;
-    ws.nb = 0;
+    sink_init(&ws, &hc, W1_BITS);
 #if MLDSA_RECOMPUTE
     for (unsigned i = 0; i < K; i++) {
       for (unsigned j = 0; j < L; j++) {
@@ -474,24 +601,40 @@ static NOINLINE int sign_core(uint8_t sig[SIG_BYTES], const uint8_t mu[64], cons
 
     /* c_hat = NTT(SampleInBall(c-tilde)) */
     sample_in_ball(chat, sig);
+    if (MLDSA_FI(FI_SIGN_C)) chat[0] += 1; /* fault simulation only */
     mldsa_ntt(chat);
+    DELAY();
 
-    /* z = y + c s1, checked and packed into the signature. */
-    for (unsigned r = 0; r < L; r++) {
+    /* z = y + c s1, checked and packed into the signature; the row order is
+     * random in the secure build. */
+    unsigned roff = SHUF_OFF(0xFFFF) % L;
+#if MLDSA_CM_HARDENED
+    rows_z = 0;
+#endif
+    for (unsigned t = 0; t < L; t++) {
+      unsigned r = (t + roff) % L;
       unpack_eta(tmp, sk + SK_S1 + (size_t)r * POLY_ETA);
       mul_c(tmp, chat);
-      expand_mask(tmp, rho2, kappa + r, 1);
+      expand_mask(tmp, rho2, kappa + r + (unsigned)MLDSA_FI(FI_SIGN_Y), 1);
       uint8_t *p = sig + SIG_Z + (size_t)r * POLY_Z;
       for (unsigned n = 0; n < N; n++) {
         bad |= mldsa_ge(mldsa_abs(tmp[n]), GAMMA1 - BETA);
         put_bits(p, (size_t)n * Z_BITS, Z_BITS, (uint32_t)(GAMMA1 - tmp[n]));
       }
+#if MLDSA_CM_HARDENED
+      rows_z++;
+#endif
     }
     PQC_DECLASSIFY(&bad, sizeof bad); /* the restart decision is public */
+    if (bad && MLDSA_FI(FI_SKIP_ZCHECK)) bad = 0; /* fault simulation only */
     if (bad) continue;
+    DELAY();
 
     /* r0 = LowBits(w - c s2), c t0 and the hints, row by row. */
     memset(hbits, 0, sizeof hbits);
+#if MLDSA_CM_HARDENED
+    rows_h = 0;
+#endif
     for (unsigned i = 0; i < K; i++) {
 #if MLDSA_RECOMPUTE
       for (unsigned j = 0; j < L; j++) {
@@ -523,6 +666,9 @@ static NOINLINE int sign_core(uint8_t sig[SIG_BYTES], const uint8_t mu[64], cons
         hbits[i][n >> 3] |= (uint8_t)(h << (n & 7));
         cnt += h;
       }
+#if MLDSA_CM_HARDENED
+      rows_h++;
+#endif
     }
     bad |= mldsa_ge((int32_t)cnt, OMEGA + 1);
     PQC_DECLASSIFY(&bad, sizeof bad);
@@ -530,6 +676,7 @@ static NOINLINE int sign_core(uint8_t sig[SIG_BYTES], const uint8_t mu[64], cons
 
     /* Accepted: the hints are part of the public signature. */
     PQC_DECLASSIFY(hbits, sizeof hbits);
+    if (cnt < OMEGA && MLDSA_FI(FI_SIGN_HINT)) hbits[0][0] ^= 1; /* fault simulation only */
     {
       uint8_t *h = sig + SIG_H;
       unsigned idx = 0;
@@ -541,6 +688,9 @@ static NOINLINE int sign_core(uint8_t sig[SIG_BYTES], const uint8_t mu[64], cons
       }
     }
     ret = 0;
+#if MLDSA_CM_HARDENED
+    if (rows_z != L || rows_h != K) ret = MLDSA_ERR_FAULT;
+#endif
     break;
   }
 
@@ -558,15 +708,41 @@ static NOINLINE int sign_core(uint8_t sig[SIG_BYTES], const uint8_t mu[64], cons
   return ret;
 }
 
+#if MLDSA_CM_VERIFY
+static NOINLINE int verify_core(const uint8_t *sig, const uint8_t mu[64], const uint8_t *pk,
+                                const uint8_t *sk);
+#endif
+
 int FN(sign_mu)(uint8_t sig[SIG_BYTES], const uint8_t mu[64], const uint8_t *rnd,
                 const uint8_t *sk, size_t sk_len)
 {
+  CFI_DECL;
   int r = FN(check_sk)(sk, sk_len);
   if (r) {
     pqc_wipe(sig, SIG_BYTES);
     return r;
   }
-  return sign_core(sig, mu, rnd, sk);
+  CFI_STEP(1);
+  r = sign_core(sig, mu, rnd, sk);
+  if (r == MLDSA_ERR_ATTEMPTS) return r;
+#if MLDSA_CM_FAULT_ANY
+  {
+    volatile uint32_t alarm = nz32((uint32_t)r) << PQC_FAULT_LOOP;
+    CFI_STEP(2);
+#if MLDSA_CM_VERIFY
+    /* Verify-after-sign (CM-F01): a fault anywhere in signing (c, y, z, the
+     * rejection checks, the hints, the key) gives a signature that does not
+     * verify, or a key whose t1 does not hash to tr. */
+    DELAY();
+    PQC_DECLASSIFY(sig, SIG_BYTES); /* the signature is the public output */
+    alarm |= nz32((uint32_t)verify_core(sig, mu, NULL, sk)) << PQC_FAULT_VERIFY;
+    CFI_STEP(4);
+#endif
+    alarm |= (uint32_t)(!CFI_OK(3 + 4 * MLDSA_CM_VERIFY)) << PQC_FAULT_FLOW;
+    ALARM_CHECK(alarm, sig, SIG_BYTES);
+  }
+#endif
+  return r;
 }
 
 /* mu for the three message interfaces; kind 0 = internal, 1 = pure,
@@ -628,10 +804,16 @@ int FN(sign_prehash)(uint8_t sig[SIG_BYTES], const uint8_t *ph, size_t ph_len,
 }
 
 /* ------------------------------------------------------------- Verify */
-/* Verify_internal from mu (FIPS 204 Algorithm 8). Everything is public. */
-static NOINLINE int verify_core(const uint8_t *sig, const uint8_t mu[64], const uint8_t *pk)
+/* Verify_internal from mu (FIPS 204 Algorithm 8). Everything is public.
+ * Exactly one of pk and sk is given. With sk (verify-after-sign in the
+ * secure build), t1 is recomputed from the secret key row by row and H(pk)
+ * is compared with the tr stored in sk. Returns 0, MLDSA_ERR_VERIFY, or
+ * MLDSA_ERR_FAULT when a hardened check sees an impossible state. */
+static NOINLINE int verify_core(const uint8_t *sig, const uint8_t mu[64], const uint8_t *pk,
+                                const uint8_t *sk)
 {
   const uint8_t *h = sig + SIG_H, *zp = sig + SIG_Z;
+  const uint8_t *rho = pk ? pk : sk;
   int32_t acc[N], tmp[N];
 #if !MLDSA_RECOMPUTE
   int32_t zhat[L][N];
@@ -640,22 +822,33 @@ static NOINLINE int verify_core(const uint8_t *sig, const uint8_t mu[64], const 
   keccak_t hc;
   w1_sink ws;
   unsigned idx = 0;
+  size_t zc = 0;
+#if MLDSA_CM_VERIFY
+  keccak_t ht;
+  w1_sink ts;
+#endif
+  CFI_DECL;
+  (void)sk;
 
   /* HintBitUnpack checks (Algorithm 21). */
-  for (unsigned i = 0; i < K; i++) {
-    unsigned lim = h[OMEGA + i];
-    if (lim < idx || lim > OMEGA) return MLDSA_ERR_VERIFY;
-    for (unsigned m = idx + 1; m < lim; m++)
-      if (h[m - 1] >= h[m]) return MLDSA_ERR_VERIFY;
-    idx = lim;
+  if (!MLDSA_FI(FI_VER_HINT)) { /* fault simulation: the whole check skipped */
+    for (unsigned i = 0; i < K; i++) {
+      unsigned lim = h[OMEGA + i];
+      if (lim < idx || lim > OMEGA) return MLDSA_ERR_VERIFY;
+      for (unsigned m = idx + 1; m < lim; m++)
+        if (h[m - 1] >= h[m]) return MLDSA_ERR_VERIFY;
+      idx = lim;
+    }
+    for (unsigned m = idx; m < OMEGA; m++)
+      if (h[m]) return MLDSA_ERR_VERIFY;
+    CFI_STEP(1);
   }
-  for (unsigned m = idx; m < OMEGA; m++)
-    if (h[m]) return MLDSA_ERR_VERIFY;
   /* ||z|| < gamma1 - beta */
-  for (size_t m = 0; m < (size_t)L * N; m++) {
-    int32_t z = GAMMA1 - (int32_t)get_bits(zp, m * Z_BITS, Z_BITS);
+  for (; zc < (size_t)L * N; zc++) {
+    int32_t z = GAMMA1 - (int32_t)get_bits(zp, zc * Z_BITS, Z_BITS);
     if (mldsa_abs(z) >= GAMMA1 - BETA) return MLDSA_ERR_VERIFY;
   }
+  CFI_STEP(2);
 #if !MLDSA_RECOMPUTE
   for (unsigned j = 0; j < L; j++) {
     for (unsigned n = 0; n < N; n++)
@@ -666,16 +859,30 @@ static NOINLINE int verify_core(const uint8_t *sig, const uint8_t mu[64], const 
 
   pqc_keccak_init(&hc, SHAKE256_RATE);
   pqc_keccak_absorb(&hc, mu, 64);
-  ws.k = &hc;
-  ws.buf = 0;
-  ws.nb = 0;
+  sink_init(&ws, &hc, W1_BITS);
+#if MLDSA_CM_VERIFY
+  if (!pk) { /* tr' = H(rho || t1), t1 recomputed below */
+    pqc_keccak_init(&ht, SHAKE256_RATE);
+    pqc_keccak_absorb(&ht, sk, 32);
+    sink_init(&ts, &ht, 10);
+  }
+#endif
   idx = 0;
   for (unsigned i = 0; i < K; i++) {
     /* acc = -NTT(c) o NTT(t1_i * 2^d) + sum_j A[i][j] o NTT(z_j) */
-    sample_in_ball(tmp, sig);
-    mldsa_ntt(tmp);
+#if MLDSA_CM_VERIFY
+    if (!pk) {
+      t1_row(acc, tmp, sk, i);
+      for (unsigned n = 0; n < N; n++) {
+        w1_put(&ts, acc[n]);
+        acc[n] <<= MLDSA_D;
+      }
+    } else
+#endif
     for (unsigned n = 0; n < N; n++)
       acc[n] = (int32_t)get_bits(pk + 32, ((size_t)i * N + n) * 10, 10) << MLDSA_D;
+    sample_in_ball(tmp, sig);
+    mldsa_ntt(tmp);
     mldsa_ntt(acc);
     for (unsigned n = 0; n < N; n++) acc[n] = -mldsa_mont((int64_t)acc[n] * tmp[n]);
     for (unsigned j = 0; j < L; j++) {
@@ -683,9 +890,9 @@ static NOINLINE int verify_core(const uint8_t *sig, const uint8_t mu[64], const 
       for (unsigned n = 0; n < N; n++)
         tmp[n] = GAMMA1 - (int32_t)get_bits(zp, ((size_t)j * N + n) * Z_BITS, Z_BITS);
       mldsa_ntt(tmp);
-      mat_acc(acc, pk, i, j, tmp, 0);
+      mat_acc(acc, rho, i, j, tmp, 0);
 #else
-      mat_acc(acc, pk, i, j, zhat[j], 0);
+      mat_acc(acc, rho, i, j, zhat[j], 0);
 #endif
     }
     mldsa_poly_reduce(acc);
@@ -699,17 +906,54 @@ static NOINLINE int verify_core(const uint8_t *sig, const uint8_t mu[64], const 
       }
       w1_put(&ws, use_hint(mldsa_freeze(acc[n]), hint));
     }
+    CFI_STEP(4);
   }
   pqc_keccak_finalize(&hc, DS_SHAKE);
   pqc_keccak_squeeze(&hc, c2, CTILDE);
-  return memcmp(c2, sig, CTILDE) ? MLDSA_ERR_VERIFY : 0;
+
+  /* c-tilde comparison. The hardened build keeps a second, independent
+   * accumulator (sum of byte differences), so one fault on the result
+   * cannot turn a mismatch into a match (CM-F03). */
+  {
+    uint32_t d1 = 0, d2 = 0;
+    unsigned cmp = 0;
+    for (; cmp < CTILDE; cmp++) {
+      d1 |= (uint32_t)(c2[cmp] ^ sig[cmp]);
+      d2 += (uint8_t)(c2[cmp] - sig[cmp]);
+    }
+    if (MLDSA_FI(FI_VER_CMP)) d1 = 0; /* fault simulation only */
+#if MLDSA_CM_VERIFY
+    if (!pk) { /* the key must hash to its own tr */
+      uint8_t tr[64];
+      pqc_keccak_finalize(&ht, DS_SHAKE);
+      pqc_keccak_squeeze(&ht, tr, 64);
+      for (unsigned n = 0; n < 64; n++) d1 |= (uint32_t)(tr[n] ^ sk[64 + n]);
+      for (unsigned n = 0; n < 64; n++) d2 |= (uint32_t)(tr[n] ^ sk[64 + n]);
+    }
+#endif
+#if MLDSA_CM_HARDENED || MLDSA_CM_CFI
+    {
+      volatile uint32_t alarm = 0;
+      CFI_STEP(8);
+#if MLDSA_CM_HARDENED
+      alarm |= (nz32(d1) ^ nz32(d2)) << PQC_FAULT_COMPARE;
+      alarm |= nz32((uint32_t)(cmp ^ CTILDE) | (uint32_t)(zc ^ (size_t)L * N)) << PQC_FAULT_LOOP;
+#endif
+      alarm |= (uint32_t)(!CFI_OK(1 + 2 + 4 * K + 8)) << PQC_FAULT_FLOW;
+      ALARM_CHECK(alarm, NULL, 0);
+    }
+#endif
+    (void)zc;
+    (void)d2; /* used by the hardened build only */
+    return d1 ? MLDSA_ERR_VERIFY : 0;
+  }
 }
 
 int FN(verify_mu)(const uint8_t *sig, size_t sig_len, const uint8_t mu[64], const uint8_t *pk,
                   size_t pk_len)
 {
   if (sig_len != SIG_BYTES || pk_len != PK_BYTES) return MLDSA_ERR_LENGTH;
-  return verify_core(sig, mu, pk);
+  return verify_core(sig, mu, pk, NULL);
 }
 
 static int verify_any(const uint8_t *sig, size_t sig_len, int kind, const uint8_t *m,
@@ -722,7 +966,7 @@ static int verify_any(const uint8_t *sig, size_t sig_len, int kind, const uint8_
   mldsa_tr_from_pk(mu, pk, PK_BYTES); /* tr, then replaced by mu */
   r = make_mu(mu, mu, kind, m, m_len, ctx, ctx_len, oid, oid_len);
   if (r) return r;
-  return verify_core(sig, mu, pk);
+  return verify_core(sig, mu, pk, NULL);
 }
 
 int FN(verify)(const uint8_t *sig, size_t sig_len, const uint8_t *m, size_t m_len,

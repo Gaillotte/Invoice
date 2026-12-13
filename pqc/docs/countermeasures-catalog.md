@@ -1,6 +1,6 @@
 ---
 title: Countermeasures Catalog
-subtitle: Security countermeasures for high-security embedded code against attackers with high attack potential, and how the ML-KEM library applies them
+subtitle: Security countermeasures for high-security embedded code against attackers with high attack potential, and how the ML-KEM and ML-DSA library applies them
 ---
 
 # 1. Purpose and scope
@@ -25,6 +25,8 @@ The library can be compiled in two ways:
 | Secure | `MLKEM_SECURE=1` | Baseline plus fault detection (redundancy, hardened comparisons, loop and control-flow checks, pairwise consistency test), shuffling and random delays. Needs two platform hooks: a random source and a fault handler |
 
 Each countermeasure of the secure build can also be switched on or off on its own (chapter 9).
+
+Chapters 2 to 11 were written for ML-KEM. ML-DSA (FIPS 204), in the same library, has its own threats and its own secure build (`MLDSA_SECURE`, or `PQC_SECURE` for both algorithms): chapter 12 maps the catalog onto it.
 
 **What this catalog is not.** Software countermeasures alone do not make a product resistant to a high-potential attacker. That resistance comes from four things together:
 - a certified secure hardware platform (sensors, shields, memory encryption, hardware noise);
@@ -756,9 +758,95 @@ ML-KEM-768, from `report/KPI.md`. Baseline is the default recompute build.
 - **Secure build:** adds a layer of fault detection and desynchronisation that defeats the published single-fault attacks on the decapsulation comparison and the decoding, in simulation.
 - **Remaining work:** resistance to a high-potential attacker additionally requires masking, a certified secure hardware platform and a laboratory evaluation.
 
-# 12. References
+# 12. ML-DSA
 
-## 12.1 Standards and evaluation methodology
+The countermeasures of chapters 4 to 8 are generic; this chapter says which ones matter for ML-DSA signing, how the library applies them, and what the evidence is.
+
+## 12.1 Attacks on ML-DSA implementations
+
+Signing differs from decapsulation in three ways that shape the attacks:
+- the secret (s1, s2, t0, K) is used in every signing attempt, and an attempt is repeated until z and the hints pass the rejection checks, so one signature involves several secret-dependent computations;
+- the output (the signature) is public and contains z = y + c·s1, so any fault that changes y, c or the rejection decision without being noticed can leak s1 directly;
+- deterministic signing (rnd = 0) gives the same y for the same message, so two signatures of one message, one faulty, are enough for a differential fault attack.
+
+| Attack family | What it exploits | Main countermeasures |
+| --- | --- | --- |
+| Timing | Secret-dependent branches in rejection sampling, SampleInBall, the norm checks or the hint computation | CM-S01, CM-S02, CM-S03 (constant-time code; only public decisions are branches) |
+| Leakage of rejected attempts ("rejected challenges") | c of a rejected attempt is never published; side-channel recovery of c and of c·s1 for rejected attempts gives linear equations in s1 (Zhou et al.; Liu et al., IEEE TIFS 2025; ePrint 2026/056, 2026/472) | CM-S05 shuffling, CM-S06 delays, CM-S04 masking (not implemented) |
+| Single-trace and profiled attacks on y, c·s1, the NTT, unpacking of s1/s2 | Horizontal leakage of secret coefficients | CM-S04, CM-S05, CM-S12 |
+| Differential fault attack on deterministic signing | One faulty and one correct signature of the same message reveal s1 (Bruinderink and Pessl, TCHES 2018) | CM-F01 verify-after-sign; hedged signing (CM-K04: random rnd) |
+| Loop-abort faults | SampleInBall or the computation of c·s1 cut short: z then contains few s1 terms (Espitau, Fouque, Gérard, Tibouchi, SAC 2016) | CM-F01, CM-F04 |
+| Skipping the rejection checks | A released z outside the bound, or hints computed from the wrong w, leak s1 statistically | CM-F01 (verification checks the norm), CM-F03 |
+| Faults on the verification decision | A forged or malleable signature accepted | CM-F03, CM-F04, CM-F06 |
+| Faults on key generation | Wrong t1 published, or s1, s2 corrupted: a broken key, or one whose relation to t leaks the secret | CM-F05 |
+| Persistent faults on the stored key | A changed s1 or s2 coefficient gives signatures that leak it | CM-F01 (verify-after-sign recomputes t1 from s1, s2 and compares H(pk) with tr) |
+| Attacks on masked implementations | Fault attacks and multi-trace attacks on masked ML-DSA (Hermelink et al., CRYPTO 2025) | CM-F01 with masking; out of scope here |
+
+## 12.2 The ML-DSA secure build
+
+The switches are in `src/mldsa/mldsa_secure.h`. `MLDSA_SECURE` sets the default of all the others; `PQC_SECURE` sets `MLDSA_SECURE` and `MLKEM_SECURE` together. The library target `pqc_secure` has both.
+
+| Switch | Catalog entry | What it does in ML-DSA |
+| --- | --- | --- |
+| `MLDSA_CM_VERIFY` | CM-F01, CM-F05, CM-F10 | **Verify-after-sign.** Every new signature is verified before it is returned. The public key is not an input of signing, so the verification recomputes t1 from s1 and s2 row by row (no extra buffer) and also checks H(ρ ‖ t1) against the tr stored in the secret key. A fault in c, y, z, the rejection checks, the hints, or the stored key gives a signature that does not verify, or a key that does not hash to tr. |
+| `MLDSA_CM_HARDENED` | CM-F03, CM-F04, CM-F07 | Verification compares c̃ with two independent accumulators (XOR and sum of differences); the z-norm loop and the comparison loop are checked for completion; signing checks that all L rows of z and all K rows of hints were computed; every alarm is checked twice. |
+| `MLDSA_CM_CFI` | CM-F06 | Step counters in signing (key check, signing core, verify-after-sign) and in verification (hint checks, norm check, each row, comparison). |
+| `MLDSA_CM_PCT` | CM-F05 | **Key-pair consistency check** after key generation: t1 recomputed from s1 and s2 must equal the t1 in pk, and H(pk) must equal tr. A FIPS 140-3 sign-then-verify self-test needs a second signature-sized buffer (2.4–4.6 KB); the application can add it with its own buffer. |
+| `MLDSA_CM_SHUFFLE` | CM-S05 | Random order of the L rows of z = y + c·s1 and a random start offset for every coefficient-wise product with c. |
+| `MLDSA_CM_DELAY` | CM-S06 | Random delays before each attempt, before z, before the second pass, before verify-after-sign. |
+| `MLDSA_CM_MASKING` | CM-S04 | Not implemented: setting it is a build error. |
+
+Fault response, as for ML-KEM: wipe the signature (or the key pair), call `pqc_platform_fault(where)` with `PQC_FAULT_VERIFY` (7) for a failed verify-after-sign, or `_COMPARE`, `_LOOP`, `_FLOW`, `_PCT`, then return `MLDSA_ERR_FAULT` (-3).
+
+**What the baseline already does.** Constant-time code (only public decisions are declassified for the Valgrind check: the rejection-sampling decisions, each attempt's restart decision, the accepted hints, ρ and t1); the secret key range check (`check_sk`) before signing; the signature wiped on every error; all buffers wiped. Hedged signing is supported (pass a fresh 32-byte rnd): use it unless deterministic signatures are required, because it removes the precondition of differential fault attacks.
+
+## 12.3 Verification evidence
+
+| Test | Baseline | Secure |
+| --- | --- | --- |
+| All 4,273 vectors and CCTV accumulated tests, host (gcc, clang) | Pass | Pass |
+| Balanced mode, all vectors | Pass | Pass |
+| Each switch alone compiles without warnings (gcc, clang `-Wconversion`) | — | Pass |
+| Constant-time check (Valgrind, `-Os`) | 0 reports | 0 reports |
+| Constant-time negative control (no declassification) | Detected | — |
+
+`tests/fault_sim_mldsa.c` simulates eight faults on ML-DSA-65. Signing faults only matter in the accepted attempt, so each signing scenario tries messages until the armed fault fires in the attempt that is returned. CTest runs both builds (`fault_sim_mldsa_baseline`, `fault_sim_mldsa_secure`).
+
+| # | Simulated fault | What the attacker gains if undetected | Countermeasure | Baseline | Secure |
+| ---: | --- | --- | --- | --- | --- |
+| 1 | One coefficient of c changed after c̃ is computed | Faulty deterministic signature released: with the correct one it gives s1 (Bruinderink-Pessl DFA) | CM-F01 verify-after-sign | **Exploited** | Detected, hook called |
+| 2 | z computed with the wrong mask y | Faulty signature released: z − z′ reveals relations in s1 | CM-F01 | **Exploited** | Detected, hook called |
+| 3 | The ‖z‖ rejection skipped once | Signature with ‖z‖ ≥ γ1 − β released: its distribution leaks s1 | CM-F01 (the norm check in verification) | **Exploited** | Detected, hook called |
+| 4 | SampleInBall loop aborted early (loop-abort) | Sparse or zero c: z is close to y and leaks s1 | CM-F01 | **Exploited** | Detected, hook called |
+| 5 | One hint bit flipped before encoding | Invalid signature released (denial of service, fault-confirmation oracle) | CM-F01 | **Exploited** | Detected, hook called |
+| 6 | t corrupted during key generation | Broken key pair published | CM-F05 key-pair consistency check | **Exploited** | Detected, hook called |
+| 7 | Verification comparison result cleared | Forged signature accepted | CM-F03 second accumulator | **Exploited** | Detected, hook called |
+| 8 | Hint-encoding checks skipped in verification | Modified (non-canonical) signature accepted: strong unforgeability broken | CM-F06 control-flow counter | **Exploited** | Detected, hook called |
+
+**A finding from the simulation.** The first version of scenario 6 flipped bit 13 of one coefficient of t (t1 + 1 in one coefficient). The resulting key pair still produced valid signatures: c·2^13 changes each of the 49 affected coefficients of w by 8,192, well below γ2 = 261,888, and the hints absorb it. Such a fault is harmless to correctness but means a test that only signs and verifies would not see every key-generation fault; the key-pair consistency check compares t1 exactly and sees it. The scenario now flips bit 20.
+
+**Limits.** Same as for ML-KEM (section 10.2): one fault per run at chosen points; faults in the countermeasure code, multiple faults, and real hardware campaigns are not covered. Verify-after-sign is itself a single check: an attacker who can fault both the signing and the verification in the same run defeats it, which the fault counter (CM-F08) and hardware sensors (CM-F13) must make impractical.
+
+## 12.4 Cost of the ML-DSA secure build
+
+@@MLDSA_COST@@
+
+## 12.5 What the ML-DSA secure build achieves
+
+| Against | Baseline | Secure build | Still needed for high attack potential |
+| --- | --- | --- | --- |
+| Timing attacks | Protected (CM-S01 to S03) | Protected | Disassembly review per compiler (CM-A03) |
+| Leakage of rejected challenges, DPA on s1 and s2 | **Not protected** | Harder (shuffled z rows and products, delays), **not protected** | **Masking (CM-S04)**, hardware hiding, leakage tests |
+| Differential fault attacks on deterministic signing | **Not protected** | Detected (verify-after-sign) | Hedged signing, fault counter and lock, sensors |
+| Loop-abort and rejection-skip faults | Not protected | Detected | Same |
+| Faults on verification | Not protected | Detected (simulated) | Same |
+| Faults on key generation | Not protected | Detected (key-pair check) | RNG health tests (ξ) |
+| Persistent faults on the stored key | Range check of s1, s2 only | Detected at the next signature (t1 recomputed, tr compared) | MAC over the key or seed-only storage (CM-K02) |
+| Probing and invasive attacks | Not protected | Not protected | Secure hardware, masking |
+
+# 13. References
+
+## 13.1 Standards and evaluation methodology
 
 - Common Criteria for Information Technology Security Evaluation, CC:2022 Revision 1, Part 3 (`AVA_VAN.5`), and the Common Evaluation Methodology.
 - Joint Interpretation Library, *Application of Attack Potential to Smartcards and Similar Devices*, version 3.2.1, February 2024 (Common Criteria Portal).
@@ -769,10 +857,11 @@ ML-KEM-768, from `report/KPI.md`. Baseline is the default recompute build.
 - ISO/IEC 20085-1 and -2, test tool requirements and calibration for non-invasive attacks.
 - BSI, AIS 46, guidelines for evaluating side-channel attack resistance.
 - NIST FIPS 203, *Module-Lattice-Based Key-Encapsulation Mechanism Standard*, 2024.
+- NIST FIPS 204, *Module-Lattice-Based Digital Signature Standard*, 2024.
 - NIST SP 800-90A/B/C, random bit generation.
 - GlobalPlatform SESIP / EN 17927; PSA Certified.
 
-## 12.2 General countermeasure literature
+## 13.2 General countermeasure literature
 
 - P. Kocher, *Timing Attacks on Implementations of Diffie-Hellman, RSA, DSS, and Other Systems*, CRYPTO 1996.
 - P. Kocher, J. Jaffe, B. Jun, *Differential Power Analysis*, CRYPTO 1999.
@@ -787,7 +876,7 @@ ML-KEM-768, from `report/KPI.md`. Baseline is the default recompute build.
 - G. Goodwill, B. Jun, J. Jaffe, P. Rohatgi, *A Testing Methodology for Side-Channel Resistance Validation* (TVLA), NIST NIAT 2011.
 - NCC Group, *Alternative Approaches for Fault Injection Countermeasures*, 2021.
 
-## 12.3 ML-KEM and Kyber implementation security
+## 13.3 ML-KEM and Kyber implementation security
 
 - D. J. Bernstein et al., *KyberSlash: Exploiting Secret-Dependent Division Timings in Kyber Implementations*, TCHES 2025.
 - A. Purnal, *Clangover* (compiler-introduced secret-dependent branch in ML-KEM), 2024.
@@ -803,3 +892,15 @@ ML-KEM-768, from `report/KPI.md`. Baseline is the default recompute build.
 - K. Xagawa, A. Ito, R. Ueno, J. Takahashi, N. Homma, *Fault-Injection Attacks against NIST's Post-Quantum Cryptography Round 3 KEM Candidates*, ASIACRYPT 2021.
 - J. Delvaux, *Roulette: A Diverse Family of Feasible Fault Attacks on Masked Kyber*, TCHES 2022.
 - Jahandideh and Batina, key recovery on first-order masked Kyber768 on Cortex-M4, ePrint 2026/2448 (preprint).
+
+## 13.4 ML-DSA and Dilithium implementation security
+
+- L. Groot Bruinderink, P. Pessl, *Differential Fault Attacks on Deterministic Lattice Signatures*, TCHES 2018(3) (ePrint 2018/355).
+- T. Espitau, P.-A. Fouque, B. Gérard, M. Tibouchi, *Loop-Abort Faults on Lattice-Based Signature Schemes and Key Exchange Protocols*, SAC 2016 and IEEE Transactions on Computers 2018.
+- S. Ravi, M. P. Jhanwar, J. Howe, A. Chattopadhyay, S. Bhasin, *Exploiting Determinism in Lattice-based Signatures: Practical Fault Attacks on pqm4 Implementations of NIST Candidates*, AsiaCCS 2019.
+- A. ElGhamrawy et al., fault attacks on hedged and deterministic Dilithium, TCHES 2023 (ePrint 2023/1074).
+- V. Migliore, B. Gérard, M. Tibouchi, P.-A. Fouque, *Masking Dilithium: Efficient Implementation and Side-Channel Evaluation*, ACNS 2019.
+- Z. Zhou et al., side-channel attacks exploiting rejected signatures of Dilithium; Y. Liu et al., IEEE TIFS 2025; ePrint 2026/056 and 2026/472 (rejected-challenge attacks).
+- J. Hermelink et al., attacks on masked ML-DSA implementations, CRYPTO 2025.
+- J. W. Bos, J. Renes, A. Sprenkels, *Dilithium for Memory Constrained Devices*, AFRICACRYPT 2022 (ePrint 2022/323).
+- pq-code-package, *mldsa-native* (constant-time, CBMC-proved ML-DSA in C).

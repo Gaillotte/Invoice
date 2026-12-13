@@ -28,10 +28,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build valgrind clang llvm
       - name: Configure
-        run: cmake --preset ${{ matrix.preset }} -DPQC_KPI_ITERS=500
+        # linux-gcc also runs CCTV's 10,000-iteration ML-DSA accumulated test (about 6 minutes).
+        run: cmake --preset ${{ matrix.preset }} -DPQC_KPI_ITERS=500 ${{ matrix.preset == 'linux-gcc' && '-DPQC_MLDSA_ACCUMULATED=10000' || '' }}
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
-      - name: Test (unit, all vectors in 3 builds, KPI budgets, fault simulation, constant time)
+      - name: Test (ML-KEM and ML-DSA; unit, all vectors in 3 builds, KPI budgets, fault simulation, constant time)
         run: ctest --preset ${{ matrix.preset }}
       - name: Upload reports
         if: always()
@@ -42,6 +43,7 @@ jobs:
             pqc/build/${{ matrix.preset }}/KPI.md
             pqc/build/${{ matrix.preset }}/kpi.json
             pqc/build/${{ matrix.preset }}/vectors_*.md
+            pqc/build/${{ matrix.preset }}/mldsa_vectors_*.md
             pqc/build/${{ matrix.preset }}/fault_sim_*.md
           if-no-files-found: ignore
 
@@ -80,7 +82,7 @@ jobs:
         run: cmake --preset m4-qemu
       - name: Build firmware
         run: cmake --build --preset m4-qemu
-      - name: Run every vector on the emulated Cortex-M4
+      - name: Run every ML-KEM and ML-DSA vector on the emulated Cortex-M4
         run: ctest --preset m4-qemu
       - name: Upload reports
         if: always()
@@ -121,7 +123,7 @@ jobs:
         run: cmake --preset ${{ matrix.preset }} -DPQC_KPI_ITERS=500
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
-      - name: Test (unit, all vectors in 3 builds, KPI budgets, fault simulation)
+      - name: Test (ML-KEM and ML-DSA; unit, all vectors in 3 builds, KPI budgets, fault simulation)
         run: ctest --preset ${{ matrix.preset }}
       - name: Upload reports
         if: always()
@@ -132,5 +134,6 @@ jobs:
             pqc/build/${{ matrix.preset }}/KPI.md
             pqc/build/${{ matrix.preset }}/kpi.json
             pqc/build/${{ matrix.preset }}/vectors_*.md
+            pqc/build/${{ matrix.preset }}/mldsa_vectors_*.md
             pqc/build/${{ matrix.preset }}/fault_sim_*.md
           if-no-files-found: ignore

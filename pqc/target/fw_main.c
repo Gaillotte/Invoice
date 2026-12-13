@@ -1,5 +1,5 @@
 /*
- * ML-KEM test firmware for Cortex-M. The host drives it with a stream of
+ * ML-KEM and ML-DSA test firmware for Cortex-M. The host drives it with a stream of
  * requests: each names an operation, a parameter set and its inputs; the
  * firmware runs the library call with the stack painted and a tick counter
  * running, and returns the result, the peak stack and the ticks. No test data
@@ -14,21 +14,32 @@
  * Response: 'R' 'S' status:i32le stack:u32le ticks:u32le nfields:u8 { len:u32le bytes }*
  *           Long outputs (ek, dk, ct) come back as SHA3-256 hashes; shared
  *           keys come back as they are.
+ *
+ * ML-DSA requests (ps 0, 1, 2 = ML-DSA-44, -65, -87):
+ *   DSA_KEYGEN  fields: xi                      -> hash(pk), hash(sk)
+ *   DSA_SIGN    fields: iface, sk|KEEP, m, ctx, oid, rnd (empty = deterministic)
+ *                                               -> hash(signature)
+ *   DSA_VERIFY  fields: iface, pk|KEEP, m, ctx, oid, sig|KEEP -> status only
+ *   iface (one byte): 0 internal (m = M'), 1 pure (m = message), 2 pre-hash
+ *   (m = PH(M)), 3 external mu (m = mu). KEEP refers to the pk and sk of the
+ *   last ML-DSA key generation and to the last signature.
  */
 #include <stdint.h>
 #include <string.h>
 
 #include "fips202.h"
 #include "fw.h"
+#include "mldsa.h"
 #include "mlkem.h"
 
 enum {
   OP_INFO = 0, OP_KEYGEN = 1, OP_ENCAPS = 2, OP_DECAPS = 3, OP_CHECK_EK = 4,
-  OP_CHECK_DK = 5, OP_CALIBRATE = 6, OP_NOP = 7, OP_EXIT = 8
+  OP_CHECK_DK = 5, OP_CALIBRATE = 6, OP_NOP = 7, OP_EXIT = 8,
+  OP_DSA_KEYGEN = 10, OP_DSA_SIGN = 11, OP_DSA_VERIFY = 12
 };
 #define ST_BAD_REQUEST (-100)
-#define FIELD_CAP 4096
-#define MAX_FIELDS 2
+#define FIELD_CAP 8192 /* ML-DSA messages of up to 8 KB (ACVP) */
+#define MAX_FIELDS 6
 #define KEEP 0xFFFFFFFFu
 
 typedef struct {
@@ -49,6 +60,32 @@ static const api_t APIS[3] = {
    mlkem1024_encaps_derand, mlkem1024_decaps, mlkem1024_check_ek, mlkem1024_check_dk},
 };
 
+typedef struct {
+  uint32_t pk_len, sk_len, sig_len;
+  int (*keypair)(uint8_t *, uint8_t *, const uint8_t *);
+  int (*sign_mu)(uint8_t *, const uint8_t *, const uint8_t *, const uint8_t *, size_t);
+  int (*sign)(uint8_t *, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *,
+              const uint8_t *, size_t);
+  int (*sign_internal)(uint8_t *, const uint8_t *, size_t, const uint8_t *, const uint8_t *,
+                       size_t);
+  int (*sign_prehash)(uint8_t *, const uint8_t *, size_t, const uint8_t *, size_t,
+                      const uint8_t *, size_t, const uint8_t *, const uint8_t *, size_t);
+  int (*verify_mu)(const uint8_t *, size_t, const uint8_t *, const uint8_t *, size_t);
+  int (*verify)(const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t,
+                const uint8_t *, size_t);
+  int (*verify_internal)(const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *,
+                         size_t);
+  int (*verify_prehash)(const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *,
+                        size_t, const uint8_t *, size_t, const uint8_t *, size_t);
+} dsa_api_t;
+
+#define DSA_API(ps)                                                                      \
+  {MLDSA##ps##_PK_BYTES, MLDSA##ps##_SK_BYTES, MLDSA##ps##_SIG_BYTES,                    \
+   mldsa##ps##_keypair_internal, mldsa##ps##_sign_mu, mldsa##ps##_sign,                  \
+   mldsa##ps##_sign_internal, mldsa##ps##_sign_prehash, mldsa##ps##_verify_mu,           \
+   mldsa##ps##_verify, mldsa##ps##_verify_internal, mldsa##ps##_verify_prehash}
+static const dsa_api_t DSA_APIS[3] = {DSA_API(44), DSA_API(65), DSA_API(87)};
+
 /* Request, kept and result buffers: static, outside the measured stack. */
 static uint8_t field[MAX_FIELDS][FIELD_CAP];
 static uint32_t flen[MAX_FIELDS];
@@ -60,9 +97,14 @@ static uint32_t kept_ek_n, kept_dk_n, kept_ct_n;
 static uint8_t out_ek[MLKEM1024_EK_BYTES], out_dk[MLKEM1024_DK_BYTES];
 static uint8_t out_ct[MLKEM1024_CT_BYTES], out_ss[32];
 static keccak_t hash_state;
+static uint8_t kept_pk[MLDSA87_PK_BYTES], kept_sk[MLDSA87_SK_BYTES], kept_sig[MLDSA87_SIG_BYTES];
+static uint32_t kept_pk_n, kept_sk_n, kept_sig_n;
+static uint8_t out_pk[MLDSA87_PK_BYTES], out_sk[MLDSA87_SK_BYTES], out_sig[MLDSA87_SIG_BYTES];
 
 static struct {
   const api_t *a;
+  const dsa_api_t *d;
+  int iface;
   int op;
   uint32_t n;
   int rc;
@@ -124,6 +166,36 @@ static __attribute__((noinline)) void run_job(void)
     case OP_DECAPS: job.rc = a->decaps(out_ss, in_p[0], in_n[0], in_p[1], in_n[1]); break;
     case OP_CHECK_EK: job.rc = a->check_ek(in_p[0], in_n[0]); break;
     case OP_CHECK_DK: job.rc = a->check_dk(in_p[0], in_n[0]); break;
+    case OP_DSA_KEYGEN: job.rc = job.d->keypair(out_pk, out_sk, in_p[0]); break;
+    case OP_DSA_SIGN: {
+      const dsa_api_t *d = job.d;
+      const uint8_t *rnd = in_n[5] ? in_p[5] : 0;
+      switch (job.iface) {
+        case 0: job.rc = d->sign_internal(out_sig, in_p[2], in_n[2], rnd, in_p[1], in_n[1]); break;
+        case 1: job.rc = d->sign(out_sig, in_p[2], in_n[2], in_p[3], in_n[3], rnd, in_p[1], in_n[1]); break;
+        case 2:
+          job.rc = d->sign_prehash(out_sig, in_p[2], in_n[2], in_p[4], in_n[4], in_p[3], in_n[3], rnd,
+                                   in_p[1], in_n[1]);
+          break;
+        default: job.rc = d->sign_mu(out_sig, in_p[2], rnd, in_p[1], in_n[1]); break;
+      }
+      break;
+    }
+    case OP_DSA_VERIFY: {
+      const dsa_api_t *d = job.d;
+      switch (job.iface) {
+        case 0: job.rc = d->verify_internal(in_p[5], in_n[5], in_p[2], in_n[2], in_p[1], in_n[1]); break;
+        case 1:
+          job.rc = d->verify(in_p[5], in_n[5], in_p[2], in_n[2], in_p[3], in_n[3], in_p[1], in_n[1]);
+          break;
+        case 2:
+          job.rc = d->verify_prehash(in_p[5], in_n[5], in_p[2], in_n[2], in_p[4], in_n[4], in_p[3],
+                                     in_n[3], in_p[1], in_n[1]);
+          break;
+        default: job.rc = d->verify_mu(in_p[5], in_n[5], in_p[2], in_p[1], in_n[1]); break;
+      }
+      break;
+    }
     case OP_CALIBRATE: spin(job.n); job.rc = 0; break;
     default: job.rc = 0; break; /* OP_NOP: the measurement's own overhead */
   }
@@ -153,7 +225,7 @@ static __attribute__((noinline)) void measure(uint32_t *stack, uint32_t *ticks)
 /* ------------------------------------------------------------------ main */
 
 static const char INFO[] =
-  "mlkem-fw; mode=" FW_MODE "; link=" FW_LINK_NAME "; compiler=gcc " __VERSION__
+  "pqc-fw (ML-KEM, ML-DSA); mode=" FW_MODE "; link=" FW_LINK_NAME "; compiler=gcc " __VERSION__
   "; cflags=" FW_CFLAGS "; ticks=";
 
 /* Resolves field i to the request bytes or to a kept value. */
@@ -203,7 +275,10 @@ int main(void)
       respond(0, 0, 0, 0);
       fw_exit(0);
     }
-    if (op > OP_NOP) { respond(ST_BAD_REQUEST, 0, 0, 0); continue; }
+    if (op > OP_NOP && (op < OP_DSA_KEYGEN || op > OP_DSA_VERIFY)) {
+      respond(ST_BAD_REQUEST, 0, 0, 0);
+      continue;
+    }
 
     /* Inputs: request bytes or kept values. */
     switch (op) {
@@ -213,11 +288,23 @@ int main(void)
       case OP_CHECK_EK: ok = resolve(0, kept_ek, kept_ek_n); break;
       case OP_CHECK_DK: ok = resolve(0, kept_dk, kept_dk_n); break;
       case OP_CALIBRATE: ok = resolve(0, 0, 0) && in_n[0] == 4; break;
+      case OP_DSA_KEYGEN: ok = nf == 1 && resolve(0, 0, 0) && in_n[0] == 32; break;
+      case OP_DSA_SIGN:
+      case OP_DSA_VERIFY:
+        ok = nf == 6 && resolve(0, 0, 0) && in_n[0] == 1 && field[0][0] <= 3 &&
+             (op == OP_DSA_SIGN ? resolve(1, kept_sk, kept_sk_n) : resolve(1, kept_pk, kept_pk_n)) &&
+             resolve(2, 0, 0) && resolve(3, 0, 0) && resolve(4, 0, 0) &&
+             (op == OP_DSA_SIGN ? resolve(5, 0, 0) && (in_n[5] == 0 || in_n[5] == 32)
+                                : resolve(5, kept_sig, kept_sig_n)) &&
+             (field[0][0] != 3 || in_n[2] == 64);
+        break;
       default: break;
     }
     if (!ok) { respond(ST_BAD_REQUEST, 0, 0, 0); continue; }
 
     job.a = &APIS[ps];
+    job.d = &DSA_APIS[ps];
+    job.iface = field[0][0];
     job.op = op;
     job.n = op == OP_CALIBRATE ? (uint32_t)field[0][0] | (uint32_t)field[0][1] << 8 |
                                  (uint32_t)field[0][2] << 16 | (uint32_t)field[0][3] << 24
@@ -226,7 +313,21 @@ int main(void)
     measure(&stack, &ticks);
 
     const api_t *a = job.a;
-    if (job.rc != 0 || op >= OP_CHECK_EK) {
+    const dsa_api_t *d = job.d;
+    if (op == OP_DSA_KEYGEN && job.rc == 0) {
+      memcpy(kept_pk, out_pk, d->pk_len);
+      memcpy(kept_sk, out_sk, d->sk_len);
+      kept_pk_n = d->pk_len;
+      kept_sk_n = d->sk_len;
+      respond(0, stack, ticks, 2);
+      put_hash(out_pk, d->pk_len);
+      put_hash(out_sk, d->sk_len);
+    } else if (op == OP_DSA_SIGN && job.rc == 0) {
+      memcpy(kept_sig, out_sig, d->sig_len);
+      kept_sig_n = d->sig_len;
+      respond(0, stack, ticks, 1);
+      put_hash(out_sig, d->sig_len);
+    } else if (job.rc != 0 || op >= OP_CHECK_EK) {
       respond(job.rc, stack, ticks, 0);
     } else if (op == OP_KEYGEN) {
       memcpy(kept_ek, out_ek, a->ek_len);

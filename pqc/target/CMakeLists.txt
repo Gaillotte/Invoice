@@ -21,7 +21,7 @@ function(fw_target t)
   target_compile_options(${t} PRIVATE ${FW_CFLAGS})
   target_include_directories(${t} PRIVATE ${PROJECT_SOURCE_DIR}/include
                              ${PROJECT_SOURCE_DIR}/src/common ${PROJECT_SOURCE_DIR}/src/mlkem
-                             ${CMAKE_CURRENT_SOURCE_DIR})
+                             ${PROJECT_SOURCE_DIR}/src/mldsa ${CMAKE_CURRENT_SOURCE_DIR})
 endfunction()
 
 # Library objects, one per parameter set and mode, named so the linker map
@@ -29,6 +29,8 @@ endfunction()
 add_library(fwlib_common OBJECT ${PROJECT_SOURCE_DIR}/src/common/fips202.c ${PROJECT_SOURCE_DIR}/src/common/pqc_common.c
             ${PROJECT_SOURCE_DIR}/src/mlkem/arith.c)
 fw_target(fwlib_common)
+add_library(fwlib_mldsa_common OBJECT ${PROJECT_SOURCE_DIR}/src/mldsa/mldsa_shared.c)
+fw_target(fwlib_mldsa_common)
 
 set(_k_512 2)
 set(_k_768 3)
@@ -54,6 +56,14 @@ foreach(mode recompute balanced secure)
     target_compile_definitions(fwlib_${m}_${ps} PRIVATE MLKEM_K=${_k_${ps}} MLKEM_RECOMPUTE_R=${r}
                                MLKEM_SECURE=${sec})
     list(APPEND objs $<TARGET_OBJECTS:fwlib_${m}_${ps}>)
+  endforeach()
+  list(APPEND objs $<TARGET_OBJECTS:fwlib_mldsa_common>)
+  foreach(ps 44 65 87)
+    add_library(fwlib_${m}_mldsa${ps} OBJECT ${PROJECT_SOURCE_DIR}/src/mldsa/mldsa.c)
+    fw_target(fwlib_${m}_mldsa${ps})
+    target_compile_definitions(fwlib_${m}_mldsa${ps} PRIVATE MLDSA_PS=${ps} MLDSA_RECOMPUTE=${r}
+                               MLDSA_SECURE=${sec})
+    list(APPEND objs $<TARGET_OBJECTS:fwlib_${m}_mldsa${ps}>)
   endforeach()
 
   # fw_<mode>: requests preloaded into memory (fast, QEMU); fw_<mode>_uart:
@@ -96,6 +106,15 @@ foreach(mode recompute balanced secure)
               --out-json ${CMAKE_BINARY_DIR}/qemu_${mode}_uart.json
               --out-md ${CMAKE_BINARY_DIR}/qemu_${mode}_uart.md)
     set_tests_properties(qemu_${mode}_uart PROPERTIES TIMEOUT 1800 LABELS qemu)
+    # ML-DSA: same firmware, every vector of the ML-DSA database.
+    add_test(NAME qemu_mldsa_${mode}
+      COMMAND Python3::Interpreter -I ${PROJECT_SOURCE_DIR}/tools/qemu_runner.py --alg mldsa
+              --qemu "${PQC_QEMU}" --machine ${PQC_QEMU_MACHINE}
+              --link batch --elf $<TARGET_FILE:${fw}> --map ${CMAKE_BINARY_DIR}/${fw}.map
+              --db "${PQC_MLDSA_DB}" --sample ${PQC_QEMU_SAMPLE}
+              --out-json ${CMAKE_BINARY_DIR}/qemu_mldsa_${mode}.json
+              --out-md ${CMAKE_BINARY_DIR}/qemu_mldsa_${mode}.md)
+    set_tests_properties(qemu_mldsa_${mode} PROPERTIES TIMEOUT 7200 LABELS "qemu;mldsa")
   endif()
 endforeach()
 

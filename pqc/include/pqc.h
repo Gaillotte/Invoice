@@ -3,4 +3,5 @@
 #ifndef PQC_H
 #define PQC_H
 #include "mlkem.h"
+#include "mldsa.h"
 #endif
