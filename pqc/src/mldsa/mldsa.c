@@ -283,13 +283,16 @@ static NOINLINE void sample_in_ball(int32_t c[N], const uint8_t *ctilde)
     } while (rej);
     int32_t cj = 0, s = 1 - 2 * (int32_t)(signs & 1);
     signs >>= 1;
+    /* The barrier keeps clang from turning the masked selections into
+     * conditional moves on j (the positions of c are secret until the
+     * signature is released). */
     for (unsigned m = 0; m <= i; m++) {
-      int32_t mask = -(int32_t)(((uint32_t)(m ^ j) - 1) >> 31);
+      int32_t mask = -(int32_t)ct_barrier_u32(((uint32_t)(m ^ j) - 1) >> 31);
       cj |= c[m] & mask;
     }
     c[i] = cj;
     for (unsigned m = 0; m <= i; m++) {
-      int32_t mask = -(int32_t)(((uint32_t)(m ^ j) - 1) >> 31);
+      int32_t mask = -(int32_t)ct_barrier_u32(((uint32_t)(m ^ j) - 1) >> 31);
       c[m] = (c[m] & ~mask) | (s & mask);
     }
   }
@@ -306,10 +309,10 @@ static int32_t decompose(int32_t *a0, int32_t a)
   a1 &= 15;
 #else
   a1 = (a1 * 11275 + (1 << 23)) >> 24;
-  a1 ^= ((43 - a1) >> 31) & a1;
+  a1 ^= (int32_t)ct_barrier_u32((uint32_t)((43 - a1) >> 31)) & a1; /* a1 = 44 -> 0 */
 #endif
   *a0 = a - a1 * 2 * GAMMA2;
-  *a0 -= (((MLDSA_Q - 1) / 2 - *a0) >> 31) & MLDSA_Q;
+  *a0 -= (int32_t)ct_barrier_u32((uint32_t)(((MLDSA_Q - 1) / 2 - *a0) >> 31)) & MLDSA_Q;
   return a1;
 }
 
