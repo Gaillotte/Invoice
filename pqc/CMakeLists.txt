@@ -456,6 +456,7 @@ set_tests_properties(fault_sim_baseline fault_sim_secure PROPERTIES LABELS fault
 
 # ML-DSA
 add_test(NAME unit_tests_mldsa COMMAND unit_tests_mldsa)
+set_tests_properties(unit_tests_mldsa PROPERTIES LABELS mldsa)
 add_test(NAME mldsa_vectors_recompute COMMAND run_vectors_mldsa --db "${PQC_MLDSA_DB}"
          --accumulated ${PQC_MLDSA_ACCUMULATED} --out "${CMAKE_BINARY_DIR}/mldsa_vectors_recompute.md")
 add_test(NAME mldsa_vectors_balanced COMMAND run_vectors_mldsa_balanced --db "${PQC_MLDSA_DB}"

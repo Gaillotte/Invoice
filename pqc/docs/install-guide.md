@@ -1,11 +1,11 @@
 ---
 title: Installation Guide
-subtitle: Low-memory ML-KEM in C: tools, build and first test run on Windows and Linux
+subtitle: Low-memory ML-KEM and ML-DSA in C: tools, build and first test run on Windows and Linux
 ---
 
 # 1. What you will install
 
-This guide sets up a computer to build and test the low-memory ML-KEM library. When you finish, one command builds the library and its test programs, and a second runs every test: the unit tests, all 10,830 test vectors, the memory and code-size budgets and, on Linux, the constant-time check. An optional extra step adds the Cortex-M4 firmware and the QEMU emulator, so the same vectors also run on an emulated microcontroller.
+This guide sets up a computer to build and test the low-memory ML-KEM and ML-DSA library. When you finish, one command builds the library and its test programs, and a second runs every test: the unit tests, all 10,830 ML-KEM and 4,273 ML-DSA test vectors, the memory and code-size budgets and, on Linux, the constant-time check. An optional extra step adds the Cortex-M4 firmware and the QEMU emulator, so the same vectors also run on an emulated microcontroller.
 
 The build works the same way everywhere, because it uses only portable tools:
 
@@ -41,8 +41,8 @@ The build works the same way everywhere, because it uses only portable tools:
 ## 2.2 Disk space and time
 
 - About 2 GB on Windows for the Visual Studio Build Tools and LLVM, and 300 MB on Linux.
-- About 150 MB per build folder, mostly the unpacked vector database (49 MB) and test programs.
-- A full build takes about one minute. The full test run takes under a minute on the host and about 20 seconds per memory mode under QEMU.
+- About 300 MB per build folder, mostly the unpacked vector databases (49 MB for ML-KEM, about 110 MB for ML-DSA) and test programs.
+- A full build takes about one to two minutes. The full test run takes about two minutes on the host (add 6 minutes with `-DPQC_MLDSA_ACCUMULATED=10000`) and about 6 minutes under QEMU, most of it the ML-DSA vectors.
 
 # 3. Get the source code
 
@@ -129,10 +129,10 @@ ctest --preset windows-clang
 The last command should end with:
 
 ```text
-100% tests passed, 0 tests failed out of 4
+100% tests passed, 0 tests failed out of 13
 ```
 
-The four tests are `unit_tests`, `vectors_recompute`, `vectors_balanced` and `kpi_budgets`. The constant-time check needs Valgrind, which does not run on Windows; see section 6.1.
+The 13 tests are, for ML-KEM, `unit_tests`, `vectors_recompute`, `vectors_balanced`, `vectors_secure`, `fault_sim_baseline`, `fault_sim_secure`; for ML-DSA, `unit_tests_mldsa`, `mldsa_vectors_recompute`, `mldsa_vectors_balanced`, `mldsa_vectors_secure`, `fault_sim_mldsa_baseline`, `fault_sim_mldsa_secure`; and `kpi_budgets`. The constant-time check needs Valgrind, which does not run on Windows; see section 6.1.
 
 ## 4.5 Building with Microsoft's compiler (optional)
 
@@ -188,7 +188,7 @@ make PRESET=linux-clang test
 make qemu              # Cortex-M4 under QEMU, if the Arm tools are installed
 ```
 
-`make` is only a shortcut for the CMake commands. On Linux the host run has six tests: the four listed in section 4.4, plus `ct_check` (the constant-time check) and `ct_sanity` (a deliberately leaky program that must be caught, which proves the check works).
+`make` is only a shortcut for the CMake commands. On Linux the host run has 19 tests: the 13 that also run on Windows (unit tests, vectors in three builds and fault simulation for each algorithm, and the KPI budgets) plus six constant-time checks, `ct_check*` and `ct_sanity*`. The `ct_sanity` programs are deliberately leaky and must be caught, which proves the check works.
 
 # 6. Optional components
 
@@ -218,8 +218,8 @@ To run the vectors on hardware you need the Arm GNU Toolchain (section 4.1 with 
 
 | Check | Command | Expected |
 | --- | --- | --- |
-| Host build | `ctest --preset <preset>` | `100% tests passed` (4 tests on Windows, 6 on Linux) |
-| Cortex-M4 | `ctest --preset m4-qemu` | `100% tests passed, 0 tests failed out of 4` |
+| Host build | `ctest --preset <preset>` | `100% tests passed` (13 tests on Windows, 19 on Linux) |
+| Cortex-M4 | `ctest --preset m4-qemu` | `100% tests passed, 0 tests failed out of 9` |
 | Reports | `cmake --build --preset <preset> --target report` | `report/REPORT.md` says PASS; `report/KPI.md` says the budgets are met |
 
 # 8. Troubleshooting

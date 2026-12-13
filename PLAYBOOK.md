@@ -1,6 +1,6 @@
 # Playbook: from a standard to a tested low-memory embedded C library
 
-This file records every step that took this repository from an empty folder to its current state: a low-memory ML-KEM (FIPS 203) library in C with these parts:
+This file records every step that took this repository from an empty folder to its current state: a low-memory library in C (`pqc/`, `libpqc`) for ML-KEM (FIPS 203) and, added by a second pass through the same phases, ML-DSA (FIPS 204), with these parts:
 - a test-vector database;
 - automatic reports;
 - KPI tracking: stack, RAM, code size and speed;
@@ -18,7 +18,7 @@ The steps are written so the same reasoning can be applied to another algorithm,
 - **Done when**: the acceptance criteria.
 - **For another algorithm**: what changes.
 
-Chapter 14 is a ready-to-use checklist, and chapter 15 a sequence of prompts.
+Chapter 14 is a ready-to-use checklist, and chapter 15 a sequence of prompts. Chapter 17 reports the second pass, ML-DSA: what was reused unchanged, what was different, and what it taught.
 
 ## Contents
 
@@ -38,6 +38,7 @@ Chapter 14 is a ready-to-use checklist, and chapter 15 a sequence of prompts.
 14. [Checklist for a new algorithm](#14-checklist-for-a-new-algorithm)
 15. [Prompt sequence](#15-prompt-sequence)
 16. [Appendix: adapting to common algorithms](#16-appendix-adapting-to-common-algorithms)
+17. [Second pass: ML-DSA in the same library](#17-second-pass-ml-dsa-in-the-same-library)
 
 ---
 
@@ -46,18 +47,18 @@ Chapter 14 is a ready-to-use checklist, and chapter 15 a sequence of prompts.
 | Item | Where | What it gives |
 | --- | --- | --- |
 | State-of-play page | claude.ai artifact (published page) | Sources, status of the standard, implementations, attacks, open questions |
-| Design document | `Low-memory ML-KEM in C for embedded devices.pdf` | How to implement the algorithm with minimum RAM: memory budget, data flows, streaming rules, API, test plan |
-| Test-vector database | `testvectors/` | 10,830 vectors from 4 public sources in one SQLite schema, rebuilt from pinned commits |
-| Library | `mlkem/src`, `mlkem/include` | C99, no heap, no writable globals, two memory modes |
-| Test programs | `mlkem/tests` | Unit tests, vector runner, KPI benchmark, constant-time check |
-| Reports | `mlkem/report` | `REPORT.md` (pass/fail by source and operation), `KPI.md` and `kpi.json` (stack, RAM, code size, speed, budgets) |
-| Portable build | `mlkem/CMakeLists.txt`, `CMakePresets.json`, `tools/*.py` | Same commands on Windows 10/11 and Linux |
+| Design documents | `Low-memory ML-KEM in C for embedded devices.pdf`, `Low-memory ML-DSA in C for embedded devices.pdf` | How to implement each algorithm with minimum RAM: memory budget, data flows, streaming rules, API, test plan |
+| Test-vector database | `testvectors/mlkem`, `testvectors/mldsa` | One database per algorithm: 10,830 ML-KEM and 4,273 ML-DSA vectors from 4 public sources each, rebuilt from pinned commits |
+| Library | `pqc/src/{common,mlkem,mldsa}`, `pqc/include` | C99, no heap, no writable globals, recompute, balanced and secure builds of both algorithms |
+| Test programs | `pqc/tests` | Unit tests, vector runner, KPI benchmark, constant-time check |
+| Reports | `pqc/report` | `REPORT.md` (pass/fail by source and operation), `KPI.md` and `kpi.json` (stack, RAM, code size, speed, budgets) |
+| Portable build | `pqc/CMakeLists.txt`, `CMakePresets.json`, `tools/*.py` | Same commands on Windows 10/11 and Linux |
 | CI | `.github/workflows/ci.yml` | 6 jobs: Linux gcc and clang, Windows clang and MSVC, QEMU on Linux and Windows |
-| Cortex-M4 firmware | `mlkem/target`, `tools/qemu_runner.py` | Every vector on an emulated Cortex-M4, with measured stack and instruction counts. Ready for a real board |
-| Manuals | `mlkem/docs/*.pdf` | Installation guide, user manual, CI manual, generated from Markdown |
-| Countermeasures catalog | `mlkem/docs/countermeasures-catalog.pdf` | About 45 recognised countermeasures against a high-potential attacker, with their status in the library and the evidence |
-| Secure build | `MLKEM_SECURE=1`, `mlkem/src/secure.h`, `mlkem/include/mlkem_platform.h` | Fault detection and side-channel hiding switched on at compile time; the default build is unchanged |
-| Fault simulation | `mlkem/tests/fault_sim.c` | 8 simulated faults: all succeed against the baseline, all detected by the secure build |
+| Cortex-M4 firmware | `pqc/target`, `tools/qemu_runner.py` | Every vector on an emulated Cortex-M4, with measured stack and instruction counts. Ready for a real board |
+| Manuals | `pqc/docs/*.pdf` | Installation guide, user manual, CI manual, generated from Markdown |
+| Countermeasures catalog | `pqc/docs/countermeasures-catalog.pdf` | About 45 recognised countermeasures against a high-potential attacker, with their status in the library and the evidence |
+| Secure build | `MLKEM_SECURE=1`, `pqc/src/mlkem/secure.h`, `pqc/include/pqc_platform.h` | Fault detection and side-channel hiding switched on at compile time; the default build is unchanged |
+| Fault simulation | `pqc/tests/fault_sim.c` | 8 simulated faults: all succeed against the baseline, all detected by the secure build |
 
 Commit history, one commit or more per phase:
 
@@ -73,7 +74,15 @@ ed5fb90  Add Cortex-M4 test firmware and QEMU test setup
 f41c3d2  Add installation guide, user manual and CI manual (PDF and Markdown)
 767387f  Add PLAYBOOK.md: the steps behind this project, reusable for another algorithm
 44ed5b4  Add secure build and countermeasures catalog
+3ed7d58  Add PLAN-MLDSA.md: applying the playbook to ML-DSA in a combined library
+d3e7985  Restructure into the combined pqc/ library (no behaviour change)
+608f0fc  Add low-memory ML-DSA library sources and ML-DSA test-vector database
+2bcaa4f  ML-DSA: secure build, tests, CMake, firmware and CI integration
+c4f4489  ML-DSA: design document, KPI budgets, report sections, catalog cost
+c7d0004  ML-DSA: value barriers in Decompose and SampleInBall
 ```
+
+Paths are given in the current layout under `pqc/`; the first pass used `mlkem/` with a flat `src/`.
 
 ---
 
@@ -441,7 +450,7 @@ Set budgets from the design document.
 
 **What was done.**
 - **Toolchain and preset:** `cmake/arm-none-eabi.cmake` toolchain file and the `m4-qemu` preset, using arm-none-eabi-gcc and newlib-nano.
-- **Firmware** (`mlkem/target`):
+- **Firmware** (`pqc/target`):
   - startup code, linker script for `mps2-an386` (4 MB code at 0, 4 MB RAM at 0x20000000, 64 KB stack);
   - board support: CMSDK UART0, SysTick, and exit through semihosting;
   - request loop `fw_main.c`:
@@ -495,7 +504,7 @@ Set budgets from the design document.
 **Request.** "Can you generate installation guide and user manual in pdf format and also a manual on how the CI works"
 
 **What was done.**
-- `mlkem/docs/`: Markdown sources plus PDFs:
+- `pqc/docs/`: Markdown sources plus PDFs:
   - `install-guide`: requirements, Windows and Linux installation, first run, troubleshooting;
   - `user-manual`: API, example (compiled and run before publishing), building for a microcontroller, tests, reports, QEMU, real board, database, limits;
   - `ci-manual`: jobs, steps, failure causes, artifacts, reading and reproducing results, maintenance.
@@ -521,17 +530,17 @@ Set budgets from the design document.
   - general countermeasure literature: masking, shuffling, random delays, redundancy, hardened comparisons, control-flow integrity;
   - attacks on the algorithm: KyberSlash and Clangover (timing), single-trace attacks on the NTT, plaintext-checking and decryption-failure oracles on the FO transform, fault attacks on the re-encryption comparison and on decoding (Pessl-Prokop), attacks on masked comparisons;
   - published masked implementations, which give the cost of masking.
-- **Catalog** `mlkem/docs/countermeasures-catalog.md` and `.pdf`, 24 pages:
+- **Catalog** `pqc/docs/countermeasures-catalog.md` and `.pdf`, 24 pages:
   - about 45 entries with stable identifiers: side channel `CM-S01..S12`, fault `CM-F01..F13`, physical `CM-P01..P04`, logical `CM-L01..L06`, key management `CM-K01..K04`, assurance `CM-A01..A05`;
   - each entry gives the threat, the principle, strengths and limits, the cost, references, and its status in this library: implemented in all builds, implemented in the secure build, partial, platform, or not implemented;
   - chapters on the threat model, build switches, platform hooks, verification evidence, the cost table, and a frank "what the secure build achieves" table.
-- **Secure build** (`mlkem/src/secure.h`):
+- **Secure build** (`pqc/src/mlkem/secure.h`):
   - `MLKEM_SECURE=0|1` sets the defaults of individual switches: `MLKEM_CM_REDUNDANT`, `_HARDENED`, `_CFI`, `_PCT`, `_SHUFFLE`, `_DELAY` (with `_DELAY_MAX`);
   - `MLKEM_CM_MASKING=1` is an `#error`, so nobody can believe it is on;
   - fault side: decryption, re-encryption and encapsulation run twice and are compared; the ciphertext comparison keeps two independent accumulators (OR of XORs and a sum of differences); loop counters (`off` must equal the ciphertext length); a control-flow step counter checked against a constant; a pairwise consistency test after key generation; alarms kept in `volatile` words and tested twice;
   - side-channel side: shuffled NTT and inverse NTT (random rotation of each layer, in `src/ntt_shuffled.h`, compiled only in the secure build), shuffled loops in encryption and decryption, random delays;
   - on a detected fault: outputs wiped, `mlkem_platform_fault(where)` called, `MLKEM_ERR_FAULT` returned.
-- **Platform hooks** `mlkem/include/mlkem_platform.h`: `mlkem_platform_random32` (a true random source) and `mlkem_platform_fault` (count, wipe, lock). The test versions in `tests/hooks.c` use a fixed-seed generator and are linked only into test programs, never into the library target.
+- **Platform hooks** `pqc/include/pqc_platform.h`: `mlkem_platform_random32` (a true random source) and `mlkem_platform_fault` (count, wipe, lock). The test versions in `tests/hooks.c` use a fixed-seed generator and are linked only into test programs, never into the library target.
 - **Fault simulation** (`tests/fault_sim.c`, with `-DMLKEM_FAULT_SIM`): 8 one-shot injection points (comparison cleared, re-encryption loop cut, selection mask zeroed, hash check skipped, decoded bit flipped, key-generation output corrupted, ciphertext byte corrupted, re-encryption skipped). Each run is classified as EXPLOITED, DETECTED, NO EFFECT or NOT REACHED.
 - **Tests added:** `vectors_secure`, `fault_sim_baseline`, `fault_sim_secure`, `ct_check_secure`, `qemu_secure`, `qemu_secure_uart`. Every countermeasure switch was also run alone against all vectors.
 - **Reports:** a "Cost of the secure build" section in `KPI.md`, and fault-simulation and secure-vector sections in `REPORT.md`. CI uploads the fault-simulation tables.
@@ -734,3 +743,51 @@ Everything else is copied as it is:
 - QEMU setup and board path;
 - manual generator;
 - the catalog's structure and generic entries, `secure.h`, the platform hooks and the fault-simulation runner.
+
+---
+
+## 17. Second pass: ML-DSA in the same library
+
+The plan for this pass is `PLAN-MLDSA.md`. Its recommendations were all taken: one folder and library (`pqc/`, `libpqc`), one database per algorithm, all three parameter sets with every FIPS 204 interface (pure with context, HashML-DSA, internal, external μ, streamed μ; deterministic and hedged), key generation from ξ, recompute and balanced modes, and the secure build.
+
+### 17.1 What was reused unchanged
+
+- Keccak (with an incremental absorb added for streaming μ), wiping and value barriers, the platform hooks of the secure build.
+- CMake presets, the Windows setup script, the Makefile wrapper, the SQLite runner skeleton, the platform layer of the test programs.
+- The KPI method (call-graph worst case, measured stack, QEMU instruction counts, budgets), the report generator, the PDF generator.
+- The firmware and its protocol: three new operation codes and larger fields; one image now holds both algorithms. The QEMU runner gained `--alg mldsa`.
+- The CI workflow: only test names, artifact paths and the long accumulated test changed.
+
+### 17.2 What was different
+
+| Topic | ML-KEM | ML-DSA |
+| --- | --- | --- |
+| Restructure first | — | `mlkem/` became `pqc/` with `src/common`, `src/mlkem`, `src/mldsa`, in its own commit with no behaviour change, checked by the full test suite before any ML-DSA code |
+| Loops | Fixed length | Signing rejection loop: expected 4 to 5 attempts, a cap (`MLDSA_MAX_ATTEMPTS`), timing reported as mean, median, p95 and max |
+| Memory trick | Never store Â | Also: regenerate y, hash w1 row by row, write z into the signature buffer, hints as a bitmap, a second pass for r0, c·t0 and hints |
+| Interfaces | One | Five message interfaces; the database records the interface of every vector and the runner dispatches on it |
+| Vector sources | ACVP, CCTV, Wycheproof, KAT | The same four; CCTV gives accumulated tests (hashes of 100 and 10,000 iterations) instead of vectors, stored in their own table; the field test hashes Decompose and the hint functions over all of ℤq |
+| Pre-hash | — | The library takes PH(M) and the OID; it does not include SHA-2. The vectors give the digests |
+| Main fault target | FO re-encryption comparison | The signature: verify-after-sign, done without the public key by recomputing t1 from the secret key and comparing H(ρ‖t1) with tr |
+| Constant time | Clang made one branch in message encoding | Clang made conditional moves in Decompose and SampleInBall; the masked rejection decisions are declassified only once public |
+
+### 17.3 Lessons
+
+- **Restructure before adding.** Moving files in a separate commit, green on every platform, made the ML-DSA commits pure additions.
+- **Accumulated tests catch what vectors miss.** The 10,000-iteration CCTV hash exercises rare rejection and hint paths no vector file covers; it takes 6 minutes, so it runs on one CI job and the local default is 100.
+- **A fault that does nothing is still a finding.** Flipping bit 13 of t in key generation produced a key pair that still signs and verifies (the hints absorb it): a sign-and-verify self test would not see it, an exact t1 comparison does. The scenario now flips bit 20, and the catalog documents why.
+- **Check the constant-time result on every compiler, every time.** gcc was clean; the clang CI job found conditional moves on secrets in two functions that had passed before the last edit.
+- **Write the design document from the plan, then correct it from measurements.** Here, because the whole plan was implemented in one pass, the document was written after the code: every figure in it is measured, but its estimates did not drive the code as they did for ML-KEM. Keep the design-first order when there is time for a review.
+- **Stack does not grow with the parameter set in recompute mode.** All three ML-DSA sets sign in 4.2 to 4.3 KB: only the hint bitmap scales with k. Balanced mode grows by k−1 or l KB.
+
+### 17.4 Deviations from the plan
+
+| Plan | Done | Why |
+| --- | --- | --- |
+| Sparse c·s products in the normal domain | ĉ = NTT(c) kept, products in the NTT domain | Constant time without hiding c's positions, faster; costs 1 KB |
+| Signature buffer wiped after each rejected attempt | z is overwritten by the next attempt; the buffer is wiped on any error | Same protection for released data, less code |
+| Pairwise consistency test = sign and verify | Key-pair consistency check: recompute t1, compare tr | A sign-and-verify test needs a second signature-sized buffer |
+| κ/nonce redundancy countermeasure | Not implemented | Verify-after-sign detects the faulty signature that a κ fault produces |
+| KPI on the CCTV benchmark messages | Messages stored in the database; the KPI signs varying generated messages | Same purpose (varying attempt counts), simpler benchmark |
+| Design review before code | Skipped | The request was to implement the whole plan in one go |
+

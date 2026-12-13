@@ -1,11 +1,13 @@
 ---
 title: User Manual
-subtitle: Low-memory ML-KEM in C: using the library, running the tests, reading the reports
+subtitle: Low-memory ML-KEM and ML-DSA in C: using the library, running the tests, reading the reports
 ---
 
 # 1. Introduction
 
-This library implements ML-KEM, the post-quantum key-encapsulation mechanism standardised by NIST in FIPS 203, in portable C99. It is written for small microcontrollers: it never stores the public matrix, keeps at most two 512-byte polynomials and one Keccak state on the stack, and streams everything else.
+This library (`libpqc`) implements two NIST post-quantum algorithms in portable C99: ML-KEM, the key-encapsulation mechanism of FIPS 203, and ML-DSA, the signature scheme of FIPS 204 (chapter 10). They share the Keccak code, the build modes and the test tools. Chapters 2 to 9 describe ML-KEM and everything common; chapter 10 adds what is specific to ML-DSA.
+
+The ML-KEM part It is written for small microcontrollers: it never stores the public matrix, keeps at most two 512-byte polynomials and one Keccak state on the stack, and streams everything else.
 
 | Property | Value |
 | --- | --- |
@@ -17,6 +19,7 @@ This library implements ML-KEM, the post-quantum key-encapsulation mechanism sta
 | Flash, ML-KEM-768, Cortex-M4 | about 4.9 KB (gcc, linked) to 6.1 KB (clang objects) |
 | Instructions, ML-KEM-768, Cortex-M4 | 2.8 M keygen, 3.7 M encaps, 4.4 M decaps |
 | Validation | All 10,830 vectors of the bundled database (NIST ACVP, C2SP CCTV, Wycheproof, KAT), on the host and on an emulated Cortex-M4 |
+| ML-DSA (chapter 10) | FIPS 204, all three sets; 4.3 KB stack to sign, 3.0 KB to verify (ML-DSA-65, Cortex-M4 worst case); all 4,273 vectors pass |
 
 The installation of the tools is covered by the separate Installation Guide. The continuous-integration pipeline is covered by the CI Manual.
 
@@ -24,14 +27,14 @@ The installation of the tools is covered by the separate Installation Guide. The
 
 | Path | Contents |
 | --- | --- |
-| `include/mlkem.h` | The public API, for the three parameter sets |
-| `src/` | The library: `mlkem.c` (key generation, encapsulation, decapsulation, input checks), `arith.c` (field arithmetic, NTT, compression, packing), `fips202.c` (Keccak, SHA3, SHAKE) |
+| `include/mlkem.h`, `include/mldsa.h`, `include/pqc.h` | The public APIs; `pqc.h` includes both |
+| `src/` | The library: `src/mlkem/` (`mlkem.c`, `arith.c`), `src/mldsa/` (`mldsa.c` per parameter set, `mldsa_shared.c` for the NTT and μ, `mldsa_secure.h`), `src/common/` (`fips202.c` Keccak, SHA3, SHAKE; `pqc_common.c`) |
 | `tests/` | Host test programs: unit tests, vector runner, KPI benchmark, constant-time check |
 | `target/` | Cortex-M4 test firmware: startup code, linker script, board support, request loop |
 | `tools/` | Python scripts: reports, QEMU runner, database unpacker, Windows setup |
 | `report/` | The latest generated reports: `REPORT.md`, `KPI.md`, `kpi.json` |
 | `kpi_budgets.json` | Memory budgets checked by the tests |
-| `docs/` | This manual, the Installation Guide and the CI Manual, with their sources |
+| `docs/` | This manual, the Installation Guide, the CI Manual, the ML-DSA design document and the countermeasures catalog, with their sources; `docs/survey/` the ML-DSA survey page |
 | `../testvectors/` | The test-vector database and the scripts that rebuild it |
 
 # 2. Using the library
@@ -203,6 +206,8 @@ Pass these at configure time, for example `cmake --preset linux-gcc -DPQC_KPI_IT
 | `PQC_SYSTEM_SQLITE` | `OFF` | Link the system SQLite instead of the bundled copy |
 | `PQC_KPI_ITERS` | `2000` | Timed calls per operation in the KPI benchmark. Lower it for quicker runs |
 | `PQC_MLKEM_DB_XZ` | `../testvectors/mlkem/mlkem_vectors.sqlite.xz` | The compressed vector database to unpack |
+| `PQC_MLDSA_DB_XZ` | `../testvectors/mldsa/mldsa_vectors.sqlite.xz` | The ML-DSA vector database |
+| `PQC_MLDSA_ACCUMULATED` | `100` | CCTV accumulated iterations checked by the ML-DSA recompute vector test: 100 or 10,000 (10,000 takes about 6 minutes; CI uses it on linux-gcc) |
 | `PQC_QEMU_SAMPLE` | `0` | `m4-qemu` only: run every Nth vector in the batch tests (0 = all) |
 | `PQC_QEMU_MACHINE` | `mps2-an386` | `m4-qemu` only: the QEMU machine |
 
@@ -234,6 +239,7 @@ On Linux, the Makefile offers the same as short commands: `make`, `make test`, `
 | `fault_sim_baseline`, `fault_sim_secure` | `fault` | Simulated fault injection at 8 points: every fault must succeed in the baseline and be detected in the secure build | < 1 s |
 | `ct_check_secure` | `ct` | Valgrind constant-time check of the secure build (Linux) | 1 s |
 | `qemu_secure`, `qemu_secure_uart` | `qemu` | The secure build on the emulated Cortex-M4 (`m4-qemu` preset) | 3-45 s |
+| ML-DSA tests | `mldsa` | See section 10.6 | |
 
 ## 4.2 Choosing tests
 
@@ -394,5 +400,132 @@ To rebuild the database from the pinned upstream sources, run `testvectors/fetch
 - **Timing on the Cortex-M4 is in instructions, not cycles.** Real silicon adds cycles for loads, multiplies, branches and flash wait states. Use a real board for cycle counts.
 - **Constant time.** The Valgrind check runs on the shipped `-Os` code with gcc and clang on x86-64. Compilers can still turn constant-time C into branches (clang did, before a value barrier was added in the message encoding). Check the disassembly for your own compiler and target.
 - **Variable-time multipliers.** Compression uses 64-bit multiplications, which are variable-time on some cores, for example the Cortex-M3. Check before deploying on those cores.
-- **Not implemented.** Seed-only key storage, masking against power analysis and fault countermeasures, which the design document discusses, are not in this version.
+- **Not implemented.** Seed-only key storage and masking against power analysis. Fault countermeasures are in the secure build (`MLKEM_SECURE`, `MLDSA_SECURE`).
 - **Randomness is your responsibility.** The library takes d, z and m from the caller.
+- **ML-DSA randomness.** Key generation takes ξ and hedged signing takes rnd from the caller; pass NULL as rnd only when deterministic signatures are required, since deterministic signing is the target of differential fault attacks.
+
+# 10. ML-DSA
+
+The design and the memory budget are explained in `docs/mldsa-design.pdf` ("Low-memory ML-DSA in C for embedded devices").
+
+## 10.1 The API
+
+```c
+#include "mldsa.h"
+
+int mldsa65_keypair_internal(uint8_t pk[1952], uint8_t sk[4032], const uint8_t xi[32]);
+int mldsa65_sign(uint8_t sig[3309], const uint8_t *m, size_t m_len,
+                 const uint8_t *ctx, size_t ctx_len, const uint8_t *rnd,
+                 const uint8_t *sk, size_t sk_len);
+int mldsa65_verify(const uint8_t *sig, size_t sig_len, const uint8_t *m, size_t m_len,
+                   const uint8_t *ctx, size_t ctx_len, const uint8_t *pk, size_t pk_len);
+```
+
+The same functions exist with the prefixes `mldsa44_` and `mldsa87_`.
+
+| Function | FIPS 204 | Use |
+| --- | --- | --- |
+| `_keypair_internal` | KeyGen_internal | Key pair from a 32-byte seed ξ from your random source |
+| `_sign`, `_verify` | ML-DSA.Sign / Verify | Pure ML-DSA with a context string (0 to 255 bytes, may be empty) |
+| `_sign_prehash`, `_verify_prehash` | HashML-DSA | You hash the message (PH) and pass the digest and the DER OID of the hash |
+| `_sign_internal`, `_verify_internal` | Sign_internal / Verify_internal | M′ given as it is (for test vectors and protocols that build M′) |
+| `_sign_mu`, `_verify_mu` | external μ | Sign or verify a 64-byte μ computed elsewhere |
+| `mldsa_mu_init_pure`, `mldsa_mu_init_prehash`, `mldsa_mu_update`, `mldsa_mu_final` | — | Compute μ from a message in pieces (streaming) |
+| `mldsa_tr_from_pk` | — | tr = H(pk) for the streaming API on the verifier side |
+| `_check_sk` | — | Checks the secret-key length and that s1 and s2 are in range |
+
+`rnd` is 32 bytes of fresh randomness for hedged signing, or NULL for deterministic signing.
+
+## 10.2 Sizes and return codes
+
+| Set | Public key | Secret key | Signature | NIST category |
+| --- | ---: | ---: | ---: | ---: |
+| ML-DSA-44 | 1,312 B | 2,560 B | 2,420 B | 2 |
+| ML-DSA-65 | 1,952 B | 4,032 B | 3,309 B | 3 |
+| ML-DSA-87 | 2,592 B | 4,896 B | 4,627 B | 5 |
+
+| Code | Value | Meaning |
+| --- | ---: | --- |
+| 0 | 0 | Success; for verification, a valid signature |
+| `MLDSA_ERR_LENGTH` | −1 | Wrong key or signature length, or a context over 255 bytes |
+| `MLDSA_ERR_INPUT` | −2 | Secret key with s1 or s2 out of range |
+| `MLDSA_ERR_FAULT` | −3 | Secure build: a fault was detected |
+| `MLDSA_ERR_ATTEMPTS` | −4 | Signing gave up after `MLDSA_MAX_ATTEMPTS` (1,000) rejections; happens only under faults |
+| `MLDSA_ERR_VERIFY` | −5 | The signature is not valid |
+
+The signature buffer is wiped on every error: use it only when the call returned 0.
+
+## 10.3 Example: signing a long message in pieces
+
+```c
+#include <string.h>
+#include "mldsa.h"
+
+int sign_stream(uint8_t sig[MLDSA65_SIG_BYTES], const uint8_t sk[MLDSA65_SK_BYTES],
+                const uint8_t rnd[32], int (*next)(const uint8_t **p, size_t *n))
+{
+  mldsa_mu_t st;
+  uint8_t mu[64];
+  const uint8_t *p;
+  size_t n;
+  if (mldsa_mu_init_pure(&st, sk + 64, NULL, 0) != 0) return -1; /* tr is at offset 64 of sk */
+  while (next(&p, &n)) mldsa_mu_update(&st, p, n);
+  mldsa_mu_final(&st, mu);
+  return mldsa65_sign_mu(sig, mu, rnd, sk, MLDSA65_SK_BYTES);
+}
+```
+
+## 10.4 Compiling for a microcontroller
+
+```sh
+arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -Os -std=c99 -Iinclude -Isrc/common -Isrc/mldsa \
+    -DMLDSA_PS=65 -c src/mldsa/mldsa.c src/mldsa/mldsa_shared.c src/common/fips202.c src/common/pqc_common.c
+```
+
+| Define | Values | Effect |
+| --- | --- | --- |
+| `MLDSA_PS` | 44, 65 or 87 (required) | Parameter set; compile `mldsa.c` once per set you need |
+| `MLDSA_RECOMPUTE` | 1 (default) or 0 | Recompute or balanced mode (section 10.5) |
+| `MLDSA_SECURE` | 0 (default) or 1 | Secure build: verify-after-sign, hardened verification, key-pair check, control-flow counters, shuffling, delays. Needs `pqc_platform_random32` and `pqc_platform_fault`. Single countermeasures: `MLDSA_CM_*` in `src/mldsa/mldsa_secure.h` |
+| `MLDSA_MAX_ATTEMPTS` | 1000 | Signing attempts before `MLDSA_ERR_ATTEMPTS` |
+
+## 10.5 Choosing a memory mode
+
+| ML-DSA-65, Cortex-M4 worst case | Recompute | Balanced | Secure |
+| --- | ---: | ---: | ---: |
+| Stack, keygen / sign / verify | 2,864 / 4,256 / 2,952 B | 7,992 / 9,368 / 8,072 B | 2,880 / 4,264 / 3,304 B |
+| Instructions, median signature (QEMU) | 143 M | 64 M | 166 M |
+
+Balanced mode keeps w during signing (and NTT(s1), NTT(z) in key generation and verification): signing is 2 to 2.6 times faster for 5 KB more stack. Key generation and verification gain under 10%.
+
+## 10.6 Tests
+
+| Test | Label | What it checks | Time |
+| --- | --- | --- | ---: |
+| `unit_tests_mldsa` | `mldsa` | Zetas, Montgomery arithmetic, NTT, CCTV field hash over all of ℤq, streamed μ | 13 s |
+| `mldsa_vectors_recompute` | `mldsa;vectors` | All 4,273 vectors plus `PQC_MLDSA_ACCUMULATED` CCTV accumulated iterations | 10 s (100) to 6 min (10,000) |
+| `mldsa_vectors_balanced`, `mldsa_vectors_secure` | `mldsa;vectors` | All vectors, 100 accumulated iterations | 10-20 s |
+| `fault_sim_mldsa_baseline`, `fault_sim_mldsa_secure` | `mldsa;fault` | 8 simulated faults: exploited in the baseline, detected in the secure build | < 1 s |
+| `ct_check_mldsa`, `ct_sanity_mldsa`, `ct_check_mldsa_secure` | `mldsa;ct` | Valgrind constant-time check and its negative control (Linux) | 1 s |
+| `qemu_mldsa_recompute`, `_balanced`, `_secure` | `qemu` | All vectors on the emulated Cortex-M4 | 2-4 min |
+
+Run only the ML-DSA tests with `ctest --preset linux-gcc -L mldsa`. The runner can be called directly:
+
+```sh
+build/linux-gcc/run_vectors_mldsa --db build/linux-gcc/mldsa_vectors.sqlite \
+    --accumulated 10000 --out mldsa.md
+```
+
+On QEMU, `tools/qemu_runner.py --alg mldsa` runs the ML-DSA vectors against the same firmware (it contains both algorithms).
+
+## 10.7 The ML-DSA test-vector database
+
+`../testvectors/mldsa/mldsa_vectors.sqlite.xz` holds 4,273 vectors; `testvectors/mldsa/README.md` describes the tables and the pass rules.
+
+| Source | Vectors | What it covers |
+| --- | ---: | --- |
+| NIST ACVP-Server | 1,335 | keyGen, sigGen (pure, HashML-DSA with 12 hashes, internal, external μ; deterministic and hedged), sigVer |
+| C2SP Wycheproof | 1,138 | Signing and verification edge cases: boundary values, many rejections, malformed hints, wrong lengths, invalid contexts and keys |
+| post-quantum-cryptography KAT | 1,800 | keygen → sign → verify chains |
+| C2SP CCTV | — | Accumulated tests (100 and 10,000 iterations), the field test, 898 benchmark messages; stored in their own tables |
+

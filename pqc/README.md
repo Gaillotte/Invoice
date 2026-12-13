@@ -1,8 +1,11 @@
-# Low-memory ML-KEM in C
+# libpqc: low-memory ML-KEM and ML-DSA in C
 
-A FIPS 203 ML-KEM library written for small embedded devices, following the design document "Low-memory ML-KEM in C for embedded devices". It keeps at most two 512-byte polynomials and one Keccak state on the stack, and streams everything else.
+Two FIPS post-quantum algorithms for small embedded devices, in one C99 library with shared Keccak code:
 
-All 10,830 vectors in `../testvectors` pass in both memory modes and in the secure build, and the constant-time check reports nothing. See [`report/REPORT.md`](report/REPORT.md).
+- **ML-KEM** (FIPS 203), following "Low-memory ML-KEM in C for embedded devices": at most two 512-byte polynomials and one Keccak state on the stack.
+- **ML-DSA** (FIPS 204), following "Low-memory ML-DSA in C for embedded devices" ([`docs/mldsa-design.pdf`](docs/mldsa-design.pdf)): signing in 4.3 KB and verification in 3.0 KB of stack (ML-DSA-65, Cortex-M4 worst case), for all three parameter sets, with pure, HashML-DSA, internal, external-μ and streamed-message interfaces, deterministic or hedged.
+
+All 10,830 ML-KEM vectors and all 4,273 ML-DSA vectors in `../testvectors` pass in the recompute, balanced and secure builds, on the host and on an emulated Cortex-M4; the ML-DSA CCTV accumulated hashes match after 10,000 iterations, and the constant-time check reports nothing. See [`report/REPORT.md`](report/REPORT.md).
 
 ## Documentation
 
@@ -11,13 +14,25 @@ All 10,830 vectors in `../testvectors` pass in both memory modes and in the secu
 | [`docs/install-guide.pdf`](docs/install-guide.pdf) | Installing the tools on Windows 10/11 and Linux, first build and test, troubleshooting |
 | [`docs/user-manual.pdf`](docs/user-manual.pdf) | Using the API, compiling for a microcontroller, build options, tests, reports, QEMU, real boards |
 | [`docs/ci-manual.pdf`](docs/ci-manual.pdf) | How the GitHub Actions pipeline works, reading its results, reproducing and maintaining it |
+| [`docs/mldsa-design.pdf`](docs/mldsa-design.pdf) | How ML-DSA is implemented with the least RAM: data flows, rejection loop, memory budget, measured figures |
+| [`docs/survey/mldsa-survey.html`](docs/survey/mldsa-survey.html) | ML-DSA state of play: standard, implementations, low-memory techniques, vectors, attacks, sources |
 | [`docs/countermeasures-catalog.pdf`](docs/countermeasures-catalog.pdf) | Recognised countermeasures for high-security embedded code against a high-potential attacker; which ones the secure build implements and how they are verified |
 
 The PDFs are generated from the Markdown files next to them with `python tools/make_docs.py` (needs `pip install reportlab`).
 
 ## Memory
 
-Stack for ML-KEM-768, including every callee. Cortex-M4 figures are worst cases from the call graph of a clang Thumb-2 build; host figures are measured on x86-64 with `-Os`:
+**ML-DSA** (Cortex-M4 worst case, recompute mode; balanced mode in brackets):
+
+| Set | Key generation | Signing | Verification | Flash with Keccak |
+| --- | ---: | ---: | ---: | ---: |
+| ML-DSA-44 | 2,864 B (6,968) | 4,192 B (7,256) | 2,936 B (7,032) | 8.6 KB |
+| ML-DSA-65 | 2,864 B (7,992) | 4,256 B (9,368) | 2,952 B (8,072) | 8.5 KB |
+| ML-DSA-87 | 2,864 B (10,040) | 4,320 B (11,488) | 2,968 B (10,136) | 8.5 KB |
+
+The ML-DSA secure build (`-DMLDSA_SECURE=1`) adds verify-after-sign, hardened verification, a key-pair consistency check, control-flow counters, shuffling and random delays, for 16% more signing instructions; it detects all eight simulated faults.
+
+**ML-KEM:** stack for ML-KEM-768, including every callee. Cortex-M4 figures are worst cases from the call graph of a clang Thumb-2 build; host figures are measured on x86-64 with `-Os`:
 
 | Operation | Recompute (default), Cortex-M4 | Recompute, host | Balanced, Cortex-M4 | Balanced, host |
 | --- | ---: | ---: | ---: | ---: |
@@ -70,6 +85,20 @@ int mlkem768_check_dk(const uint8_t *dk, size_t dk_len);   /* hash check */
 - Decapsulating a wrong ciphertext returns 0 with the implicit-rejection key, as FIPS 203 requires.
 - d, z and m must come from an approved random source; the library has no random-number hook.
 
+```c
+#include "mldsa.h"   /* mldsa44_*, mldsa65_*, mldsa87_*, and mldsa_mu_* for streaming */
+
+int mldsa65_keypair_internal(uint8_t pk[1952], uint8_t sk[4032], const uint8_t xi[32]);
+int mldsa65_sign(uint8_t sig[3309], const uint8_t *m, size_t m_len, const uint8_t *ctx,
+                 size_t ctx_len, const uint8_t *rnd /* NULL = deterministic */,
+                 const uint8_t *sk, size_t sk_len);
+int mldsa65_verify(const uint8_t *sig, size_t sig_len, const uint8_t *m, size_t m_len,
+                   const uint8_t *ctx, size_t ctx_len, const uint8_t *pk, size_t pk_len);
+/* also _sign_prehash, _sign_internal, _sign_mu and their _verify_ counterparts */
+```
+
+- ML-DSA returns 0 on success, or `MLDSA_ERR_LENGTH`, `MLDSA_ERR_INPUT`, `MLDSA_ERR_VERIFY`, `MLDSA_ERR_ATTEMPTS`, `MLDSA_ERR_FAULT`; the signature buffer is wiped on any error. The user manual, chapter 10, has the details.
+
 ## Build
 
 The build is CMake with presets, and every script is Python, so the same commands work on Windows 10/11, on Linux and in the cloud. GitHub Actions runs it on both systems on every push (`.github/workflows/ci.yml`).
@@ -111,7 +140,7 @@ cmake --build --preset m4-qemu
 ctest --preset m4-qemu
 ```
 
-This builds the test firmware in `target/` with arm-none-eabi-gcc and runs all 10,830 vectors on QEMU's `mps2-an386` machine (a Cortex-M4), in about 20 seconds per memory mode. Building the `kpi` or `report` target afterwards adds the measured stack, the instruction counts and the linked size to the reports. `target/README.md` explains the protocol and how to run the same tests on a real board over its UART.
+This builds the test firmware in `target/` (both algorithms in one image) with arm-none-eabi-gcc and runs all 10,830 ML-KEM and 4,273 ML-DSA vectors on QEMU's `mps2-an386` machine (a Cortex-M4), in about 6 minutes for the three modes. Building the `kpi` or `report` target afterwards adds the measured stack, the instruction counts and the linked size to the reports. `target/README.md` explains the protocol and how to run the same tests on a real board over its UART.
 
 ### What the tests cover
 
@@ -127,6 +156,11 @@ This builds the test firmware in `target/` with arm-none-eabi-gcc and runs all 1
 | `fault_sim_baseline`, `fault_sim_secure` | Simulated fault injection at 8 points: the baseline must be exploited, the secure build must detect every fault | yes | yes |
 | `ct_check_secure` | Valgrind constant-time check of the secure build | — | yes |
 | `qemu_secure`, `qemu_secure_uart` (preset `m4-qemu`) | The secure build on the emulated Cortex-M4 | yes | yes |
+| `unit_tests_mldsa` | ML-DSA arithmetic, NTT, CCTV field hash over all of ℤq, streamed μ | yes | yes |
+| `mldsa_vectors_recompute`, `_balanced`, `_secure` | All 4,273 ML-DSA vectors and the CCTV accumulated tests (`-DPQC_MLDSA_ACCUMULATED=10000` for the long one) | yes | yes |
+| `fault_sim_mldsa_baseline`, `fault_sim_mldsa_secure` | 8 simulated faults on ML-DSA-65 | yes | yes |
+| `ct_check_mldsa`, `ct_sanity_mldsa`, `ct_check_mldsa_secure` | Valgrind constant-time check of ML-DSA | — | yes |
+| `qemu_mldsa_recompute`, `_balanced`, `_secure` (preset `m4-qemu`) | All ML-DSA vectors on the emulated Cortex-M4 | yes | yes |
 
 - **Targets.** `kpi` writes `report/KPI.md` and `report/kpi.json`. `report` runs everything and writes `report/REPORT.md`. The `kpi_budgets` test writes its copy into the build folder, so running the tests never changes tracked files.
 - **Fewer timed calls.** Configure with `-DPQC_KPI_ITERS=200` to reduce the number of timed calls per operation (default 2000).
@@ -140,9 +174,14 @@ For an embedded target, compile `src/common/fips202.c`, `src/mlkem/arith.c` and 
 - Optionally `-DMLKEM_RECOMPUTE_R=0` for balanced mode, which is faster and uses 384·k bytes more RAM.
 - Optionally `-DMLKEM_SECURE=1` for the secure build, and provide the two functions in `include/pqc_platform.h`.
 
+For ML-DSA, compile `src/mldsa/mldsa.c` once per set with `-DMLDSA_PS=44|65|87`, plus `src/mldsa/mldsa_shared.c`, `src/common/fips202.c` and `src/common/pqc_common.c`; optionally `-DMLDSA_RECOMPUTE=0` (balanced) and `-DMLDSA_SECURE=1`.
+
 | File | Contents |
 | --- | --- |
 | `include/mlkem.h` | Public API for the three parameter sets |
+| `include/mldsa.h`, `include/pqc.h` | ML-DSA API; `pqc.h` includes both algorithms |
+| `src/mldsa/mldsa.c`, `mldsa_arith.h`, `mldsa_shared.c`, `mldsa_secure.h` | Streamed ML-DSA (per parameter set), its arithmetic, the shared NTT and μ code, the secure-build switches |
+| `tests/*_mldsa.c`, `tests/mldsa_common.h`, `tests/mldsa_field.c` | ML-DSA unit tests, vector runner, KPI benchmark, fault simulation, constant-time check |
 | `src/mlkem/mlkem.c` | Streamed key generation, encapsulation, decapsulation, input checks |
 | `src/mlkem/arith.c`, `src/mlkem/arith.h` | Montgomery/Barrett arithmetic, NTT, compression, packing |
 | `src/common/fips202.c`, `src/common/fips202.h` | Compact Keccak-f[1600], SHA3-256/512, SHAKE128/256 |
@@ -173,4 +212,6 @@ For an embedded target, compile `src/common/fips202.c`, `src/mlkem/arith.c` and 
 - **Cortex-M4 timing is in instructions, not cycles.** The Cortex-M4 figures are measured under QEMU, which counts instructions; cycle counts need a real board. The firmware and runner are ready for one: see `target/README.md`.
 - The constant-time check runs on the shipped `-Os` code with both gcc and clang. Clang showed why both are needed: without a value barrier it compiled the message encoding into a branch on secret bits (the "Clangover" pattern), which gcc did not. Check the disassembly for your own compiler and target.
 - `Compress` uses 64-bit multiplications, which are variable-time on some cores (for example Cortex-M3). Check the target's disassembly before deploying.
-- Seed-only key storage, masking and fault countermeasures from the design document are not implemented.
+- The same happened in ML-DSA: clang turned Decompose and SampleInBall's masked selections into conditional moves on secret data until value barriers were added.
+- Seed-only key storage and masking are not implemented. Fault countermeasures are in the secure builds.
+- ML-DSA timing depends on the number of rejected signing attempts (4 to 5 on average, many more occasionally): budget for the worst case, not the median.

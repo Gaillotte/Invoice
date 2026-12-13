@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ML-DSA state of play</title>
+<meta name="claude:search" content="A survey page on ML-DSA (FIPS 204, formerly CRYSTALS-Dilithium), the post-quantum signature standard: its status, parameter sets, implementations, low-memory techniques for microcontrollers, test-vector sources and known physical attacks, with links to every source. Styled like a metro map, a thick coloured line runs down the page on white.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1116);--ink:light-dark(#111418,#eef1f5);--mute:light-dark(#545b66,#a5adb8);--rule:light-dark(#e3e6ea,#262c35);--red:#e6261f;--blue:#0a5cff;--amber:#ffb400;--green:#00a05a;--card:light-dark(#f5f6f8,#161b22)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere;font-size:.92em}html{scroll-padding-top:72px}
+a{color:var(--blue)}
+h1,h2,h3{font-weight:800;line-height:1.08;margin:0 0 .5em}
+h1{font-size:clamp(32px,5.4vw,52px)}h2{font-size:clamp(24px,3.2vw,34px)}h3{font-size:18px;margin-top:1.2em}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+nav{border-bottom:1px solid var(--rule);background:var(--bg)}
+nav .scroll{display:flex;gap:22px;white-space:nowrap;padding:12px 20px;max-width:1240px;margin:0 auto}
+nav a{color:var(--ink);text-decoration:none;font-weight:600;font-size:15px;flex:none}
+nav a:hover{color:var(--red)}
+@media(min-width:900px){nav{position:sticky;top:0;z-index:5}}
+header{padding:40px 0 32px}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:40px;align-items:start}
+@media(max-width:860px){.hero{grid-template-columns:minmax(0,1fr)}}
+.lede{font-size:18px;max-width:62ch}
+.do{border-left:6px solid var(--red);padding:4px 0 4px 16px;margin:20px 0 0;max-width:62ch}
+.chart{background:var(--card);padding:22px;border-radius:6px}
+.chart h3{margin:0 0 4px}.chart p{margin:0 0 16px;color:var(--mute);font-size:14px}
+.bar{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr);gap:10px;align-items:center;margin:12px 0}
+.bar .l{font-size:14px;line-height:1.3}.bar .l b{display:block;font-size:15px}
+.track{height:26px;position:relative}
+.fill{height:100%;border-radius:13px;display:flex;align-items:center;justify-content:flex-end;padding:0 10px;font-weight:800;font-size:13px;color:#fff;min-width:8px}
+.range{background:repeating-linear-gradient(90deg,var(--mute) 0 6px,transparent 6px 10px);opacity:.9}
+@media(max-width:520px){.bar{grid-template-columns:minmax(0,1fr)}}
+.line{position:relative;padding-left:46px}
+.line::before{content:"";position:absolute;left:14px;top:0;bottom:0;width:10px;border-radius:5px;background:var(--red)}
+section{position:relative;padding:34px 0 10px}
+section>.stop{position:absolute;left:-46px;top:34px;width:38px;height:38px;border-radius:50%;background:var(--bg);border:7px solid var(--ink)}
+section.blue>.stop{border-color:var(--blue)}section.amber>.stop{border-color:var(--amber)}section.green>.stop{border-color:var(--green)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:22px}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:0;margin:18px 0}
+.step{border-top:8px solid var(--blue);padding:10px 14px 4px 0;position:relative}
+.step::before{content:"";position:absolute;top:-15px;left:0;width:22px;height:22px;border-radius:50%;background:var(--bg);border:5px solid var(--blue)}
+.step b{display:block;font-size:20px;font-weight:800}
+.step.now{border-color:var(--red)}.step.now::before{border-color:var(--red)}
+.step.next{border-top-style:dashed;border-color:var(--mute)}.step.next::before{border-color:var(--mute)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--rule);text-align:left;vertical-align:top}
+th{font-weight:800}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.big{font-size:40px;font-weight:800;line-height:1;display:block}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:18px;margin:16px 0}
+.figs div{border-top:4px solid var(--ink);padding-top:8px;font-size:14px;color:var(--mute)}
+.figs .acc{border-color:var(--red)}
+ul{padding-left:1.2em}li{margin:.3em 0}
+.src{columns:2 320px;column-gap:32px;font-size:15px}.src li{break-inside:avoid}
+footer{border-top:1px solid var(--rule);margin-top:40px;padding:22px 0 40px;color:var(--mute);font-size:14px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:600}.stack td:empty{display:none}.line{padding-left:34px}.line::before{left:8px;width:8px}section>.stop{left:-36px;width:30px;height:30px;border-width:6px}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<nav><div class="scroll">
+<a href="#status">Status</a><a href="#params">Parameter sets</a><a href="#impl">Implementations</a><a href="#memory">Low memory</a><a href="#vectors">Test vectors</a><a href="#attacks">Attacks</a><a href="#library">This library</a><a href="#sources">Sources</a>
+</div></nav>
+
+<header class="wrap hero">
+<div>
+<h1>ML-DSA signs in 4 KB of stack on a <span style="white-space:nowrap">Cortex-M4</span></h1>
+<p class="lede">ML-DSA (FIPS 204, August 2024) is the NIST post-quantum signature for general use, derived from CRYSTALS-Dilithium. Reference-style code needs 50 to 100 KB of RAM to sign; streaming the matrix, the mask and the challenge brings it to about 4 KB, at two to three times the signing time.</p>
+<p class="do"><b>What to do:</b> use hedged signing with a fresh 32-byte rnd, verify every signature before releasing it on devices exposed to fault attacks, and test against ACVP, Wycheproof and the CCTV accumulated vectors: together they cover every interface of the final standard.</p>
+</div>
+<div class="chart" aria-label="Signing stack comparison">
+<h3>RAM to sign, Cortex-M4</h3>
+<p>Dilithium3 / ML-DSA-65 class, KB; scale 0 to 100 KB</p>
+<div id="bars"></div>
+</div>
+</header>
+
+<main class="wrap line">
+
+<section id="status">
+<span class="stop"></span>
+<h2>A final standard, already shipping</h2>
+<p>FIPS 204 was published on 13 August 2024 together with FIPS 203 (ML-KEM) and FIPS 205 (SLH-DSA). It differs from Dilithium round 3 in ways that break byte compatibility, so pre-2024 Dilithium test vectors no longer apply.</p>
+<div class="steps" id="steps"></div>
+<h3>What changed from Dilithium round 3</h3>
+<ul>
+<li>A domain separator and a context string of up to 255 bytes in μ: M′ = 0 ‖ len(ctx) ‖ ctx ‖ M for pure ML-DSA, 1 ‖ len(ctx) ‖ ctx ‖ OID ‖ PH(M) for HashML-DSA.</li>
+<li>HashML-DSA: signing a pre-hashed message, with the hash function's OID bound into the signature.</li>
+<li>Hedged signing by default: ρ″ = H(K ‖ rnd ‖ μ) with a 32-byte rnd (all-zero for the deterministic variant).</li>
+<li>tr grows to 64 bytes, the challenge hash c̃ to λ/4 bytes (32, 48, 64), and key generation hashes ξ ‖ k ‖ l.</li>
+<li>The hint decoding rejects non-canonical encodings, which gives strong unforgeability.</li>
+<li>An external-μ interface lets a host compute μ and a token sign it.</li>
+</ul>
+</section>
+
+<section id="params" class="blue">
+<span class="stop"></span>
+<h2>Three parameter sets, one code base</h2>
+<p>All share q = 8,380,417, n = 256 and d = 13; they differ in the module dimensions (k, l) and the bounds. NIST category 2, 3 and 5 roughly match the security of SHA-256 collision search, AES-192 and AES-256.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Set</th><th>Category</th><th class="n">(k, l)</th><th class="n">η</th><th class="n">Public key</th><th class="n">Secret key</th><th class="n">Signature</th><th class="n">Expected attempts</th></tr></thead>
+<tbody id="ptab"></tbody></table></div>
+<p>ML-DSA-87 is the signature of the US NSA's CNSA 2.0 suite; ML-DSA-65 is the usual general-purpose choice. NIST IR 8547 (draft) plans to deprecate 112-bit RSA and ECDSA in 2030 and disallow them in 2035.</p>
+</section>
+
+<section id="impl" class="amber">
+<span class="stop"></span>
+<h2>Implementations: plenty for servers, few built for small RAM</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Implementation</th><th>Kind</th><th>Notes</th></tr></thead>
+<tbody id="itab"></tbody></table></div>
+</section>
+
+<section id="memory" class="green">
+<span class="stop"></span>
+<h2>Where the memory goes, and how to get it back</h2>
+<div class="cols">
+<div>
+<h3>The cost of the straightforward way</h3>
+<p>Each polynomial is 1 KB as 32-bit coefficients. Keeping the expanded matrix Â (k·l polynomials: 30 KB for ML-DSA-65), the secret vectors, y, z and w gives 46 to 120 KB depending on the set.</p>
+<h3>Published low-memory techniques</h3>
+<ul>
+<li><b>Sample Â on the fly</b>, one entry at a time, straight into an accumulator (Greconici, Kannwischer, Sprenkels 2021).</li>
+<li><b>Keep secrets packed</b> in the secret key and unpack one polynomial when needed.</li>
+<li><b>Compress w</b> and compute the products with c in the normal domain, using c's sparsity (Bos, Renes, Sprenkels 2022).</li>
+<li><b>Stream the message</b> into μ so RAM does not grow with message length.</li>
+</ul>
+</div>
+<div>
+<h3>What this library adds</h3>
+<ul>
+<li><b>Regenerate y</b> from ρ″ and κ whenever it is needed instead of storing it.</li>
+<li><b>Hash w1 row by row</b> into c̃; never hold all of w.</li>
+<li><b>Write z straight into the signature buffer</b>, keep the hints as a k × 256-bit bitmap, encode them only when the attempt is accepted.</li>
+<li><b>Two passes per attempt</b>: w = A·y is recomputed for the r0 and hint checks.</li>
+<li><b>A balanced mode</b> keeps w (or NTT(s1), NTT(z)) for 2 to 2.6 times faster signing at 7 to 11 KB.</li>
+</ul>
+</div>
+</div>
+</section>
+
+<section id="vectors">
+<span class="stop"></span>
+<h2>Four public sources give 4,273 usable vectors</h2>
+<p>All of them follow the final FIPS 204. The database of this project keeps their provenance, licence and commit.</p>
+<div id="vbars"></div>
+<div class="figs">
+<div><span class="big">1,800</span>full keygen → sign → verify chains</div>
+<div><span class="big">1,587</span>signing cases (27 must be refused)</div>
+<div class="acc"><span class="big">811</span>verification cases, 548 of them invalid signatures</div>
+<div><span class="big">75</span>key generations from ξ</div>
+</div>
+<p>CCTV adds two checks that no vector file can: accumulated tests of 100 and 10,000 key generations and signatures hashed together, and a hash of Decompose, Power2Round and the hint functions over every element of ℤq.</p>
+</section>
+
+<section id="attacks" class="blue">
+<span class="stop"></span>
+<h2>Physical attacks target signing, and faults are cheap</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Attack</th><th>What it needs</th><th>Countermeasure</th></tr></thead>
+<tbody id="atab"></tbody></table></div>
+<p>Timing attacks are answered by constant-time code; the rest need the secure build's checks, and power analysis needs masking, which costs several times the time and RAM.</p>
+</section>
+
+<section id="library" class="amber">
+<span class="stop"></span>
+<h2>This library: measured, not estimated</h2>
+<p>ML-DSA joins ML-KEM in <code>libpqc</code>, sharing Keccak, the build modes and the test tools. Figures for ML-DSA-65, recompute mode, from the KPI report:</p>
+<div class="figs">
+<div class="acc"><span class="big">4,256 B</span>worst-case stack to sign (Cortex-M4)</div>
+<div><span class="big">2,952 B</span>to verify</div>
+<div><span class="big">8.5 KB</span>flash, with Keccak</div>
+<div><span class="big">143 M</span>instructions, median signature (QEMU)</div>
+</div>
+<p>All 4,273 vectors pass in the recompute, balanced and secure builds, on the host and on the emulated Cortex-M4; the CCTV accumulated hashes match after 10,000 iterations. The secure build detects all eight simulated faults that the baseline lets through, for 16% more signing time. Details: <code>docs/mldsa-design.pdf</code>, <code>report/KPI.md</code>, <code>docs/countermeasures-catalog.pdf</code>.</p>
+</section>
+
+<section id="sources" class="green">
+<span class="stop"></span>
+<h2>Sources</h2>
+<ul class="src" id="srcs"></ul>
+</section>
+</main>
+
+<footer class="wrap">Survey compiled December 2026 for the low-memory ML-KEM and ML-DSA library. Stack figures of other implementations are those reported by their authors, for Dilithium round 3; they are comparable in order of magnitude only.</footer>
+
+<script>
+{
+const bars=[
+ ["Reference code (pqm4 ref)","50–100 KB",50,100,"range"],
+ ["Greconici et al. 2021","under 12 KB",0,12,"var(--blue)"],
+ ["Bos, Renes, Sprenkels 2022","under 7 KB",0,7,"var(--amber)"],
+ ["This library, ML-DSA-65","4.3 KB",0,4.3,"var(--red)"]];
+document.getElementById('bars').innerHTML=bars.map(([n,v,a,b,c])=>`<div class="bar"><div class="l"><b>${n}</b>${v}</div><div class="track">${c==='range'
+ ?`<div class="fill range" style="margin-left:${a}%;width:${b-a}%;color:var(--ink)"></div>`
+ :`<div class="fill" style="width:${b}%;background:${c}"></div>`}</div></div>`).join('');
+
+const steps=[["2017","Dilithium submitted to the NIST competition",""],["2022","Selected for standardisation (July)",""],["2023","Draft FIPS 204 (August)",""],["2024","FIPS 204 final (13 August)","now"],["2025","OpenSSL 3.5 and major libraries ship ML-DSA",""],["2030–35","RSA and ECDSA deprecated, then disallowed (NIST IR 8547 draft)","next"]];
+document.getElementById('steps').innerHTML=steps.map(([y,t,c])=>`<div class="step ${c}"><b>${y}</b>${t}</div>`).join('');
+
+const ps=[["ML-DSA-44","2","(4, 4)","2","1,312 B","2,560 B","2,420 B","4.25"],["ML-DSA-65","3","(6, 5)","4","1,952 B","4,032 B","3,309 B","5.1"],["ML-DSA-87","5","(8, 7)","2","2,592 B","4,896 B","4,627 B","3.85"]];
+document.getElementById('ptab').innerHTML=ps.map(r=>`<tr>${r.map((v,i)=>`<td class="${i>1?'n':''}">${v}</td>`).join('')}</tr>`).join('');
+
+const impl=[
+ ["pq-crystals reference","Reference C","The authors' code; tracks FIPS 204. Expands Â and keeps all vectors."],
+ ["mldsa-native (PQ Code Package)","Portable C, verified","Derived from the reference; proofs of memory and type safety; the code many libraries now import."],
+ ["pqm4","Cortex-M4 benchmarks","Reference and optimised M4 assembly; the standard place for speed and stack figures on microcontrollers."],
+ ["liboqs, PQClean","Libraries, clean C","Open Quantum Safe integration and portable, tested variants."],
+ ["OpenSSL 3.5, BoringSSL, AWS-LC","TLS libraries","Server and client side; ML-DSA keys and signatures in X.509 work in progress at the IETF."],
+ ["Bouncy Castle, wolfSSL, Botan, RustCrypto","Other libraries","Java, embedded C, C++ and Rust implementations."],
+ ["Bos-Renes-Sprenkels, Greconici et al.","Research code","Low-memory Dilithium on Cortex-M; round-3 Dilithium, not FIPS 204 byte-exact."]];
+document.getElementById('itab').innerHTML=impl.map(r=>`<tr>${r.map(v=>`<td>${v}</td>`).join('')}</tr>`).join('');
+
+const vs=[["Post-quantum KAT chains","1,800","pqc-kat · MIT",1800,"var(--ink)"],["NIST ACVP","1,335","acvp-server · public domain",1335,"var(--blue)"],["Wycheproof edge cases","1,138","C2SP · Apache-2.0",1138,"var(--amber)"],["CCTV accumulated, field, 898 benchmark messages","checks","C2SP · CC0",0,"var(--green)"]];
+document.getElementById('vbars').innerHTML=vs.map(([n,c,s,v,col])=>`<div class="bar"><div class="l"><b>${n}</b>${s}</div><div class="track"><div class="fill" style="width:${Math.max(v/18,3)}%;background:${col}">${c}</div></div></div>`).join('');
+
+const at=[
+ ["Differential fault attack on deterministic signing (Bruinderink, Pessl 2018)","One faulty and one correct signature of the same message","Hedged signing; verify-after-sign"],
+ ["Loop-abort faults (Espitau et al. 2016)","Cutting SampleInBall or c·s1 short","Loop-completion checks; verify-after-sign"],
+ ["Skipped rejection check","Releasing z outside the bound leaks s1","Verify-after-sign (verification checks the bound)"],
+ ["Nonce or y reuse faults (Ravi et al. 2019)","Faulting κ or ρ″ so two attempts share y","Verify-after-sign; redundant counters"],
+ ["Fault on verification","Forcing acceptance of a forgery","Duplicated comparison, control-flow counters"],
+ ["Template and DPA on s1, s2, y, rejected c (Berzati et al. 2023, others)","Power or EM traces of signing","Masking (Migliore et al. 2019; Azouaoui et al. 2023); shuffling only slows it"]];
+document.getElementById('atab').innerHTML=at.map(r=>`<tr>${r.map(v=>`<td>${v}</td>`).join('')}</tr>`).join('');
+
+const src=[
+ ["NIST FIPS 204, Module-Lattice-Based Digital Signature Standard (2024)","https://csrc.nist.gov/pubs/fips/204/final"],
+ ["NIST IR 8547 (draft), Transition to Post-Quantum Cryptography Standards","https://csrc.nist.gov/pubs/ir/8547/ipd"],
+ ["CRYSTALS-Dilithium specification and reference code","https://pq-crystals.org/dilithium/"],
+ ["pq-crystals/dilithium on GitHub","https://github.com/pq-crystals/dilithium"],
+ ["mldsa-native (PQ Code Package)","https://github.com/pq-code-package/mldsa-native"],
+ ["pqm4: post-quantum crypto on Cortex-M4","https://github.com/mupq/pqm4"],
+ ["Greconici, Kannwischer, Sprenkels, Compact Dilithium Implementations on Cortex-M3 and Cortex-M4, TCHES 2021","https://eprint.iacr.org/search?q=Compact+Dilithium+Implementations+on+Cortex-M3+and+Cortex-M4"],
+ ["Bos, Renes, Sprenkels, Dilithium for Memory Constrained Devices, AFRICACRYPT 2022","https://eprint.iacr.org/2022/323"],
+ ["Bruinderink, Pessl, Differential Fault Attacks on Deterministic Lattice Signatures, TCHES 2018","https://eprint.iacr.org/search?q=Differential+Fault+Attacks+on+Deterministic+Lattice+Signatures"],
+ ["Espitau, Fouque, Gérard, Tibouchi, Loop-Abort Faults on Lattice-Based Signatures, SAC 2016","https://eprint.iacr.org/search?q=Loop-Abort+Faults+on+Lattice-Based+Signature+Schemes"],
+ ["Ravi et al., Number “Not Used” Once: Practical Fault Attack on pqm4 Implementations of NIST Candidates, COSADE 2019","https://eprint.iacr.org/search?q=Number+Not+Used+Once+Practical+fault+attack+on+pqm4"],
+ ["Migliore et al., Masking Dilithium, ACNS 2019","https://eprint.iacr.org/search?q=Masking+Dilithium"],
+ ["Azouaoui et al., Protecting Dilithium against Leakage, TCHES 2023","https://eprint.iacr.org/search?q=Protecting+Dilithium+against+Leakage"],
+ ["NIST ACVP-Server (ML-DSA vectors)","https://github.com/usnistgov/ACVP-Server"],
+ ["C2SP CCTV, ML-DSA","https://github.com/C2SP/CCTV/tree/main/ML-DSA"],
+ ["C2SP Wycheproof","https://github.com/C2SP/wycheproof"],
+ ["post-quantum-cryptography/KAT","https://github.com/post-quantum-cryptography/KAT"],
+ ["NSA CNSA 2.0 algorithms","https://media.defense.gov/2022/Sep/07/2003071834/-1/-1/0/CSA_CNSA_2.0_ALGORITHMS_.PDF"]];
+document.getElementById('srcs').innerHTML=src.map(([t,u])=>`<li><a href="${u}">${t}</a></li>`).join('');
+}
+</script>
+</body>
+</html>

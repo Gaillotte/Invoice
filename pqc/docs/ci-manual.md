@@ -1,6 +1,6 @@
 ---
 title: CI Manual
-subtitle: Low-memory ML-KEM in C: how the GitHub Actions pipeline builds and tests every change
+subtitle: Low-memory ML-KEM and ML-DSA in C: how the GitHub Actions pipeline builds and tests every change
 ---
 
 # 1. Purpose
@@ -38,14 +38,14 @@ The workflow has three jobs. Each one uses a *matrix*, so it runs once per entry
 
 | Job name in GitHub | Runner | Preset | Compiler | Tests | Typical time |
 | --- | --- | --- | --- | --- | ---: |
-| Linux (linux-gcc) | ubuntu-24.04 | `linux-gcc` | gcc 13 | 6 | 1 min 20 s |
-| Linux (linux-clang) | ubuntu-24.04 | `linux-clang` | clang 18 | 6 | 50 s |
-| Windows (windows-clang) | windows-2022 | `windows-clang` | clang (LLVM) | 4 | 1 min |
-| Windows (windows-msvc) | windows-2022 | `windows-msvc` | Microsoft `cl` (VS 2022) | 4 | 55 s |
-| Cortex-M4 under QEMU (ubuntu-24.04) | ubuntu-24.04 | `m4-qemu` | arm-none-eabi-gcc | 4 | 2 min 10 s |
-| Cortex-M4 under QEMU (windows-2022) | windows-2022 | `m4-qemu` | arm-none-eabi-gcc | 4 | 3 min 15 s |
+| Linux (linux-gcc) | ubuntu-24.04 | `linux-gcc` | gcc 13 | 19 | 9 min |
+| Linux (linux-clang) | ubuntu-24.04 | `linux-clang` | clang 18 | 19 | 2 min 40 s |
+| Windows (windows-clang) | windows-2022 | `windows-clang` | clang (LLVM) | 13 | 2 min 40 s |
+| Windows (windows-msvc) | windows-2022 | `windows-msvc` | Microsoft `cl` (VS 2022) | 13 | 3 min 30 s |
+| Cortex-M4 under QEMU (ubuntu-24.04) | ubuntu-24.04 | `m4-qemu` | arm-none-eabi-gcc | 9 | 11 min |
+| Cortex-M4 under QEMU (windows-2022) | windows-2022 | `m4-qemu` | arm-none-eabi-gcc | 9 | 17 min |
 
-The six runs start together, so the whole pipeline takes about as long as its slowest job: about 3.5 minutes.
+The six runs start together, so the whole pipeline takes about as long as its slowest job: about 17 minutes, set by the Windows QEMU job (QEMU runs slower there).
 
 ```text
             push / pull request / manual
@@ -55,7 +55,7 @@ The six runs start together, so the whole pipeline takes about as long as its sl
    linux               windows               qemu
  (gcc, clang)      (clang, msvc)     (ubuntu, windows)
      |                   |                    |
- 6 tests each       4 tests each        4 tests each
+ 19 tests each      13 tests each       9 tests each
      |                   |                    |
  artifacts          artifacts            artifacts
 ```
@@ -68,9 +68,9 @@ All steps run in the `pqc` folder.
 | --- | --- | --- |
 | Checkout | `actions/checkout@v4` | Gets the commit being tested |
 | Install tools | `apt-get install -y ninja-build valgrind clang llvm` | Ninja, Valgrind for the constant-time check, clang and llvm-objdump for the Cortex-M4 figures. gcc, CMake and Python come with the runner |
-| Configure | `cmake --preset <preset> -DPQC_KPI_ITERS=500` | Configures the build. Fewer timed calls than the default 2000 keep the job short |
+| Configure | `cmake --preset <preset> -DPQC_KPI_ITERS=500` (linux-gcc adds `-DPQC_MLDSA_ACCUMULATED=10000`) | Configures the build. Fewer timed calls than the default 2000 keep the job short; the gcc job runs the full 10,000-iteration CCTV accumulated test for ML-DSA |
 | Build | `cmake --build --preset <preset>` | Builds with warnings as errors |
-| Test | `ctest --preset <preset>` | `unit_tests`, `vectors_recompute`, `vectors_balanced`, `vectors_secure`, `kpi_budgets`, `fault_sim_baseline`, `fault_sim_secure`, `ct_check`, `ct_sanity`, `ct_check_secure` |
+| Test | `ctest --preset <preset>` | ML-KEM: `unit_tests`, `vectors_recompute`, `vectors_balanced`, `vectors_secure`, `fault_sim_baseline`, `fault_sim_secure`, `ct_check`, `ct_sanity`, `ct_check_secure`. ML-DSA: `unit_tests_mldsa`, `mldsa_vectors_recompute`, `mldsa_vectors_balanced`, `mldsa_vectors_secure`, `fault_sim_mldsa_baseline`, `fault_sim_mldsa_secure`, `ct_check_mldsa`, `ct_sanity_mldsa`, `ct_check_mldsa_secure`. Both: `kpi_budgets` |
 | Upload reports | `actions/upload-artifact@v4` | Runs even after a failure (`if: always()`) |
 
 ## 3.2 Job `windows`
@@ -82,7 +82,7 @@ All steps run in the `pqc` folder.
 | Developer environment | `ilammy/msvc-dev-cmd@v1` | Sets the Visual Studio variables (`INCLUDE`, `LIB`, `PATH`) that `cl` and clang need for headers, libraries and the linker |
 | Install Ninja | `choco install ninja` | |
 | Tool versions | `cmake`, `ninja`, `clang`, `llvm-objdump --version` | Records the versions in the log, to explain a future change in results |
-| Configure, Build, Test | Same as Linux | `unit_tests`, `vectors_recompute`, `vectors_balanced`, `kpi_budgets`. Valgrind does not exist on Windows, so the constant-time tests are not defined there |
+| Configure, Build, Test | Same as Linux | The Linux tests without the six constant-time tests: Valgrind does not exist on Windows |
 | Upload reports | `actions/upload-artifact@v4` | |
 
 ## 3.3 Job `qemu`
@@ -94,8 +94,8 @@ All steps run in the `pqc` folder.
 | Install tools (Windows) | `choco install ninja gcc-arm-embedded qemu` | Only on the Windows runner. Then adds `C:\Program Files\qemu` and the folder containing `arm-none-eabi-gcc.exe` to `GITHUB_PATH`, because the Chocolatey packages do not put them on `PATH` |
 | Tool versions | `arm-none-eabi-gcc --version`, `qemu-system-arm --version` | Recorded in the log |
 | Configure | `cmake --preset m4-qemu` | Cross-compiling configuration (`cmake/arm-none-eabi.cmake`) |
-| Build firmware | `cmake --build --preset m4-qemu` | Four firmware images: two memory modes, each with batch and UART link |
-| Run every vector | `ctest --preset m4-qemu` | `qemu_recompute`, `qemu_balanced` (all 10,830 vectors each), `qemu_recompute_uart`, `qemu_balanced_uart` (every 100th vector over the UART) |
+| Build firmware | `cmake --build --preset m4-qemu` | Six firmware images, each containing both algorithms: three modes (recompute, balanced, secure), each with batch and UART link |
+| Run every vector | `ctest --preset m4-qemu` | `qemu_recompute`, `qemu_balanced`, `qemu_secure` (all 10,830 ML-KEM vectors), `qemu_*_uart` (every 100th ML-KEM vector over the UART), `qemu_mldsa_recompute`, `qemu_mldsa_balanced`, `qemu_mldsa_secure` (all 4,273 ML-DSA vectors) |
 | Upload reports | `actions/upload-artifact@v4` | |
 
 # 4. What makes a run fail
@@ -104,9 +104,10 @@ All steps run in the `pqc` folder.
 | --- | --- | --- |
 | Compiler warning | Build step | An unused variable, a sign conversion. `PQC_WERROR` is on, so every warning is an error |
 | A wrong result | `vectors_*` or `qemu_*` test | A change in the arithmetic breaks some vectors |
-| A unit test fails | `unit_tests` | A SHA3 known answer or the NTT round trip is wrong |
+| A unit test fails | `unit_tests`, `unit_tests_mldsa` | A SHA3 known answer, the NTT round trip or the CCTV field hash is wrong |
+| The CCTV accumulated hash differs | `mldsa_vectors_*` | A rare signing path (many rejections, a rare hint pattern) is wrong; only the accumulated test reaches it |
 | A budget is exceeded | `kpi_budgets` | The decapsulation stack grows past the limit in `kpi_budgets.json` |
-| Secret-dependent code | `ct_check` (Linux) | A compiler turns a constant-time selection into a branch |
+| Secret-dependent code | `ct_check*` (Linux) | A compiler turns a constant-time selection into a branch or a conditional move (clang did in ML-DSA's Decompose and SampleInBall; fixed with value barriers) |
 | The constant-time check stops detecting leaks | `ct_sanity` (Linux) | Valgrind no longer reports the deliberate leak; this test is expected to fail, so CTest reports it as failed if it passes |
 | A countermeasure stops working | `fault_sim_secure` | A simulated fault is no longer detected in the secure build |
 | The fault simulation stops proving anything | `fault_sim_baseline` | A simulated fault no longer succeeds against the baseline, so the secure result shows nothing |
@@ -119,9 +120,9 @@ Every run uploads its reports, even when tests fail, so you can see what went wr
 
 | Artifact | From | Contents |
 | --- | --- | --- |
-| `reports-linux-gcc`, `reports-linux-clang` | Linux jobs | `KPI.md`, `kpi.json`, `vectors_*.md` |
-| `reports-windows-clang`, `reports-windows-msvc` | Windows jobs | `KPI.md`, `kpi.json`, `vectors_*.md` |
-| `qemu-ubuntu-24.04`, `qemu-windows-2022` | QEMU jobs | `qemu_recompute.md`, `qemu_balanced.md` and their `.json` |
+| `reports-linux-gcc`, `reports-linux-clang` | Linux jobs | `KPI.md`, `kpi.json`, `vectors_*.md`, `mldsa_vectors_*.md` |
+| `reports-windows-clang`, `reports-windows-msvc` | Windows jobs | `KPI.md`, `kpi.json`, `vectors_*.md`, `mldsa_vectors_*.md` |
+| `qemu-ubuntu-24.04`, `qemu-windows-2022` | QEMU jobs | `qemu_*.md` and `qemu_mldsa_*.md`, with their `.json` |
 
 The KPI figures in these artifacts are measured on shared cloud machines. Stack and code size are exact; the host timings vary from run to run and should be compared only within the same runner type.
 

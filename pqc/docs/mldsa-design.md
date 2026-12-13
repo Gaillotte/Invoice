@@ -264,7 +264,7 @@ Signing time varies with the number of attempts: the minimum is one attempt, the
 
 # 13. Side-channel and fault notes
 
-**Constant time.** Every function that handles secrets runs in time and with memory addresses independent of them. The Valgrind check (`ct_check_mldsa`) marks ξ, K, s1, s2, t0 and rnd as secret and runs key generation, deterministic and hedged signing for all three sets with 0 reports. Declassified by design: ρ, t1, the rejection decisions of RejBoundedPoly and SampleInBall (they depend on bytes independent of the accepted values), each attempt's restart decision, the accepted hints. A negative control without declassification must report errors, and does.
+**Constant time.** Every function that handles secrets runs in time and with memory addresses independent of them. The Valgrind check (`ct_check_mldsa`) marks ξ, K, s1, s2, t0 and rnd as secret and runs key generation, deterministic and hedged signing for all three sets with 0 reports. Declassified by design: ρ, t1, the rejection decisions of RejBoundedPoly and SampleInBall (they depend on bytes independent of the accepted values), each attempt's restart decision, the accepted hints. A negative control without declassification must report errors, and does. The check runs with gcc and clang: clang at first compiled the masked selections of Decompose and SampleInBall into conditional moves on secret data, which gcc did not; value barriers (`ct_barrier_u32`) fixed both.
 
 **Attacks on signing** and how the secure build (`MLDSA_SECURE=1`) answers them, in short (details in chapter 12 of the countermeasures catalog):
 
