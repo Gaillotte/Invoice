@@ -4,6 +4,9 @@
     "stack of the Cortex-M4 build (static call-graph analysis).",
     "Defaults: the design document's ML-KEM-768 estimates plus 25% margin",
     "(recompute 0.8 / 1.3 / 1.5 KB, balanced 0.8 / 2.0 / 2.1 KB).",
+    "ML-DSA-65: the measured Cortex-M4 worst case of the first implementation",
+    "plus about 10% (recompute 2.9 / 4.3 / 3.0 KB, balanced 8.0 / 9.4 / 8.1 KB,",
+    "secure 2.9 / 4.3 / 3.3 KB).",
     "Edit to match your target; parameter sets or modes left out are not checked.",
     "code_flash_bytes, if set, is checked against the Thumb-2 .text of one",
     "parameter set (Keccak + arithmetic + that set's ML-KEM object)."
@@ -12,6 +15,11 @@
     "ML-KEM-768": {
       "recompute": {"keygen": 1024, "encaps": 1664, "decaps": 1920},
       "balanced":  {"keygen": 1024, "encaps": 2560, "decaps": 2688}
+    },
+    "ML-DSA-65": {
+      "recompute": {"keygen": 3200, "sign": 4700, "verify": 3300},
+      "balanced":  {"keygen": 8800, "sign": 10300, "verify": 8900},
+      "secure":    {"keygen": 3200, "sign": 4700, "verify": 3700}
     }
   },
   "code_flash_bytes": null

@@ -58,6 +58,8 @@ def setup_fonts():
             "Sans-Oblique": "DejaVuSans-Oblique.ttf", "Mono": "DejaVuSansMono.ttf",
             "Mono-Bold": "DejaVuSansMono-Bold.ttf"}
     paths = {k: find_font(v) for k, v in want.items()}
+    # Some distributions ship DejaVu without the oblique face: use upright then.
+    paths["Sans-Oblique"] = paths["Sans-Oblique"] or paths["Sans"]
     if all(paths.values()):
         for k, p in paths.items():
             pdfmetrics.registerFont(TTFont("D" + k, p))
@@ -126,7 +128,7 @@ class Doc(BaseDocTemplate):
     def __init__(self, path, title, subtitle, **kw):
         super().__init__(path, pagesize=A4, leftMargin=20 * mm, rightMargin=20 * mm,
                          topMargin=22 * mm, bottomMargin=20 * mm, title=title,
-                         subject=subtitle, author="Low-memory ML-KEM project", **kw)
+                         subject=subtitle, author="Low-memory ML-KEM and ML-DSA project", **kw)
         self.doc_title = title
         frame = Frame(self.leftMargin, self.bottomMargin, self.width, self.height, id="f")
         self.addPageTemplates([PageTemplate("cover", [frame], onPage=self._cover),
@@ -139,7 +141,7 @@ class Doc(BaseDocTemplate):
         c.rect(0, A4[1] - 18 * mm, A4[0], 18 * mm, stroke=0, fill=1)
         c.setFillColor(colors.white)
         c.setFont(SANS_B, 10)
-        c.drawString(20 * mm, A4[1] - 11 * mm, "LOW-MEMORY ML-KEM IN C")
+        c.drawString(20 * mm, A4[1] - 11 * mm, "LOW-MEMORY ML-KEM AND ML-DSA IN C")
         c.restoreState()
 
     def _page(self, c, d):
@@ -150,7 +152,7 @@ class Doc(BaseDocTemplate):
         c.line(20 * mm, y, A4[0] - 20 * mm, y)
         c.setFont(SANS, 8)
         c.setFillColor(MUTED)
-        c.drawString(20 * mm, y + 2.5 * mm, "Low-memory ML-KEM in C")
+        c.drawString(20 * mm, y + 2.5 * mm, "Low-memory ML-KEM and ML-DSA in C")
         c.drawRightString(A4[0] - 20 * mm, y + 2.5 * mm, self.doc_title)
         c.line(20 * mm, 13 * mm, A4[0] - 20 * mm, 13 * mm)
         c.drawRightString(A4[0] - 20 * mm, 8.5 * mm, "Page %d" % d.page)

@@ -829,7 +829,23 @@ Fault response, as for ML-KEM: wipe the signature (or the key pair), call `pqc_p
 
 ## 12.4 Cost of the ML-DSA secure build
 
-@@MLDSA_COST@@
+Measured by the KPI report for ML-DSA-65 (`report/KPI.md`, section "Cost of the secure build").
+
+| KPI | Operation | Baseline | Secure | Ratio |
+| --- | --- | ---: | ---: | ---: |
+| Worst-case stack, Cortex-M4 | keygen | 2,864 B | 2,880 B | 1.01× |
+| Worst-case stack, Cortex-M4 | sign | 4,256 B | 4,264 B | 1.00× |
+| Worst-case stack, Cortex-M4 | verify | 2,952 B | 3,304 B | 1.12× |
+| Instructions, Cortex-M4 under QEMU (median) | keygen | 12.4 M | 23.4 M | 1.88× |
+| Instructions, Cortex-M4 under QEMU (median) | sign | 142.7 M | 166.1 M | 1.16× |
+| Instructions, Cortex-M4 under QEMU (median) | verify | 13.7 M | 13.7 M | 1.00× |
+| Mean time, host | sign | 9.5 ms | 11.6 ms | 1.21× |
+| Code size, Cortex-M4 (clang `-Os`) | all | 8,476 B | 9,612 B | 1.13× |
+
+- **Key generation** almost doubles: the key-pair check recomputes t1 = Power2Round(A·s1 + s2) and H(pk).
+- **Signing** costs one verification plus one t1 recomputation more, about 25 M instructions, which is small against the 4 to 5 attempts of an average signature. The verification runs after the signing core has returned, in its own frame, so the stack barely changes.
+- **Verification** keeps its speed; the second accumulator and the counters add 350 bytes of stack.
+- The cost is far smaller than for ML-KEM's re-encryption check relative to the operation, because signing is already dominated by the rejection loop.
 
 ## 12.5 What the ML-DSA secure build achieves
 

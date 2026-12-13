@@ -410,7 +410,10 @@ add_custom_target(kpi
 set(_ct_args "")
 if(PQC_CT)
   set(_ct_args --valgrind "${PQC_VALGRIND}" --ct-check $<TARGET_FILE:ct_check>
-               --ct-sanity $<TARGET_FILE:ct_sanity> --ct-check-secure $<TARGET_FILE:ct_check_secure>)
+               --ct-sanity $<TARGET_FILE:ct_sanity> --ct-check-secure $<TARGET_FILE:ct_check_secure>
+               --mldsa-ct-check $<TARGET_FILE:ct_check_mldsa>
+               --mldsa-ct-sanity $<TARGET_FILE:ct_sanity_mldsa>
+               --mldsa-ct-check-secure $<TARGET_FILE:ct_check_mldsa_secure>)
 endif()
 add_custom_target(report
   COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_report.py"
@@ -422,8 +425,15 @@ add_custom_target(report
           ${_ct_args}
           --db "${PQC_MLKEM_DB}" --manifest "${CMAKE_BINARY_DIR}/kpi_inputs.json"
           --out "${CMAKE_CURRENT_SOURCE_DIR}/report/REPORT.md"
+          --mldsa-unit-tests $<TARGET_FILE:unit_tests_mldsa>
+          --mldsa-run-vectors $<TARGET_FILE:run_vectors_mldsa> $<TARGET_FILE:run_vectors_mldsa_balanced>
+                              $<TARGET_FILE:run_vectors_mldsa_secure>
+          --mldsa-fault-sim $<TARGET_FILE:fault_sim_mldsa_baseline> $<TARGET_FILE:fault_sim_mldsa_secure>
+          --mldsa-db "${PQC_MLDSA_DB}" --mldsa-accumulated ${PQC_MLDSA_ACCUMULATED}
   DEPENDS kpi unit_tests run_vectors run_vectors_balanced run_vectors_secure
           fault_sim_baseline fault_sim_secure vectors_db
+          unit_tests_mldsa run_vectors_mldsa run_vectors_mldsa_balanced run_vectors_mldsa_secure
+          fault_sim_mldsa_baseline fault_sim_mldsa_secure
   USES_TERMINAL)
 
 # ------------------------------------------------------------------ CTest
