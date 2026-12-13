@@ -7,7 +7,8 @@ This file records every step that took this repository from an empty folder to i
 - builds on Windows and Linux;
 - CI on both;
 - tests on an emulated Cortex-M4;
-- PDF manuals.
+- PDF manuals;
+- a catalog of security countermeasures, and a secure build that can be switched on at compile time.
 
 The steps are written so the same reasoning can be applied to another algorithm, such as ML-DSA, SLH-DSA, HQC, Falcon, or a classical primitive. Each phase gives:
 - **Goal**: what the phase is for.
@@ -17,7 +18,7 @@ The steps are written so the same reasoning can be applied to another algorithm,
 - **Done when**: the acceptance criteria.
 - **For another algorithm**: what changes.
 
-Chapter 13 is a ready-to-use checklist, and chapter 14 a sequence of prompts.
+Chapter 14 is a ready-to-use checklist, and chapter 15 a sequence of prompts.
 
 ## Contents
 
@@ -32,10 +33,11 @@ Chapter 13 is a ready-to-use checklist, and chapter 14 a sequence of prompts.
 9. [Phase 8: Portable build (Windows and Linux) and CI](#9-phase-8-portable-build-windows-and-linux-and-ci)
 10. [Phase 9: Cortex-M4 tests under QEMU](#10-phase-9-cortex-m4-tests-under-qemu)
 11. [Phase 10: Manuals](#11-phase-10-manuals)
-12. [Principles and lessons learned](#12-principles-and-lessons-learned)
-13. [Checklist for a new algorithm](#13-checklist-for-a-new-algorithm)
-14. [Prompt sequence](#14-prompt-sequence)
-15. [Appendix: adapting to common algorithms](#15-appendix-adapting-to-common-algorithms)
+12. [Phase 11: Security countermeasures and secure build](#12-phase-11-security-countermeasures-and-secure-build)
+13. [Principles and lessons learned](#13-principles-and-lessons-learned)
+14. [Checklist for a new algorithm](#14-checklist-for-a-new-algorithm)
+15. [Prompt sequence](#15-prompt-sequence)
+16. [Appendix: adapting to common algorithms](#16-appendix-adapting-to-common-algorithms)
 
 ---
 
@@ -53,6 +55,9 @@ Chapter 13 is a ready-to-use checklist, and chapter 14 a sequence of prompts.
 | CI | `.github/workflows/ci.yml` | 6 jobs: Linux gcc and clang, Windows clang and MSVC, QEMU on Linux and Windows |
 | Cortex-M4 firmware | `mlkem/target`, `tools/qemu_runner.py` | Every vector on an emulated Cortex-M4, with measured stack and instruction counts. Ready for a real board |
 | Manuals | `mlkem/docs/*.pdf` | Installation guide, user manual, CI manual, generated from Markdown |
+| Countermeasures catalog | `mlkem/docs/countermeasures-catalog.pdf` | About 45 recognised countermeasures against a high-potential attacker, with their status in the library and the evidence |
+| Secure build | `MLKEM_SECURE=1`, `mlkem/src/secure.h`, `mlkem/include/mlkem_platform.h` | Fault detection and side-channel hiding switched on at compile time; the default build is unchanged |
+| Fault simulation | `mlkem/tests/fault_sim.c` | 8 simulated faults: all succeed against the baseline, all detected by the secure build |
 
 Commit history, one commit or more per phase:
 
@@ -66,6 +71,8 @@ d1864ea  Portable build: CMake presets for Windows and Linux, CI on both
 894f1db  run_vectors: keep vector ids 64-bit (MSVC C4244)
 ed5fb90  Add Cortex-M4 test firmware and QEMU test setup
 f41c3d2  Add installation guide, user manual and CI manual (PDF and Markdown)
+767387f  Add PLAYBOOK.md: the steps behind this project, reusable for another algorithm
+44ed5b4  Add secure build and countermeasures catalog
 ```
 
 ---
@@ -502,9 +509,75 @@ Set budgets from the design document.
 
 ---
 
-## 12. Principles and lessons learned
+## 12. Phase 11: Security countermeasures and secure build
 
-### 12.1 Principles
+**Goal.** Know which countermeasures a high-security product needs against an attacker with high attack potential, implement the ones that belong in software, prove they work, and keep the plain build unchanged. The library must compile either unsecure or secure.
+
+**Request.** "Can you collect all recognised security countermeasures for high security embedded code against high potential attacker and generate a catalog in pdf of countermeasures ? It shall be possible to compile the code unsecure or secure"
+
+**What was done.**
+- **Research.** Sources in four groups:
+  - the attacker model: Common Criteria `AVA_VAN.5`, the JIL *Application of Attack Potential to Smartcards* v3.2.1, ISO/IEC 17825:2024, FIPS 140-3 (self-tests and pairwise consistency test);
+  - general countermeasure literature: masking, shuffling, random delays, redundancy, hardened comparisons, control-flow integrity;
+  - attacks on the algorithm: KyberSlash and Clangover (timing), single-trace attacks on the NTT, plaintext-checking and decryption-failure oracles on the FO transform, fault attacks on the re-encryption comparison and on decoding (Pessl-Prokop), attacks on masked comparisons;
+  - published masked implementations, which give the cost of masking.
+- **Catalog** `mlkem/docs/countermeasures-catalog.md` and `.pdf`, 24 pages:
+  - about 45 entries with stable identifiers: side channel `CM-S01..S12`, fault `CM-F01..F13`, physical `CM-P01..P04`, logical `CM-L01..L06`, key management `CM-K01..K04`, assurance `CM-A01..A05`;
+  - each entry gives the threat, the principle, strengths and limits, the cost, references, and its status in this library: implemented in all builds, implemented in the secure build, partial, platform, or not implemented;
+  - chapters on the threat model, build switches, platform hooks, verification evidence, the cost table, and a frank "what the secure build achieves" table.
+- **Secure build** (`mlkem/src/secure.h`):
+  - `MLKEM_SECURE=0|1` sets the defaults of individual switches: `MLKEM_CM_REDUNDANT`, `_HARDENED`, `_CFI`, `_PCT`, `_SHUFFLE`, `_DELAY` (with `_DELAY_MAX`);
+  - `MLKEM_CM_MASKING=1` is an `#error`, so nobody can believe it is on;
+  - fault side: decryption, re-encryption and encapsulation run twice and are compared; the ciphertext comparison keeps two independent accumulators (OR of XORs and a sum of differences); loop counters (`off` must equal the ciphertext length); a control-flow step counter checked against a constant; a pairwise consistency test after key generation; alarms kept in `volatile` words and tested twice;
+  - side-channel side: shuffled NTT and inverse NTT (random rotation of each layer, in `src/ntt_shuffled.h`, compiled only in the secure build), shuffled loops in encryption and decryption, random delays;
+  - on a detected fault: outputs wiped, `mlkem_platform_fault(where)` called, `MLKEM_ERR_FAULT` returned.
+- **Platform hooks** `mlkem/include/mlkem_platform.h`: `mlkem_platform_random32` (a true random source) and `mlkem_platform_fault` (count, wipe, lock). The test versions in `tests/hooks.c` use a fixed-seed generator and are linked only into test programs, never into the library target.
+- **Fault simulation** (`tests/fault_sim.c`, with `-DMLKEM_FAULT_SIM`): 8 one-shot injection points (comparison cleared, re-encryption loop cut, selection mask zeroed, hash check skipped, decoded bit flipped, key-generation output corrupted, ciphertext byte corrupted, re-encryption skipped). Each run is classified as EXPLOITED, DETECTED, NO EFFECT or NOT REACHED.
+- **Tests added:** `vectors_secure`, `fault_sim_baseline`, `fault_sim_secure`, `ct_check_secure`, `qemu_secure`, `qemu_secure_uart`. Every countermeasure switch was also run alone against all vectors.
+- **Reports:** a "Cost of the secure build" section in `KPI.md`, and fault-simulation and secure-vector sections in `REPORT.md`. CI uploads the fault-simulation tables.
+
+**Results (ML-KEM-768).**
+- 10,830/10,830 vectors in the secure build, on the host and on the emulated Cortex-M4.
+- Fault simulation: baseline 8/8 EXPLOITED, secure build 8/8 DETECTED with the hook called; no false alarm on fault-free runs.
+- Valgrind constant-time check: 0 reports in both builds.
+- Cost, baseline → secure, Cortex-M4:
+
+| | keygen | encaps | decaps |
+| --- | ---: | ---: | ---: |
+| Worst-case stack | 984 → 1,832 B | 1,640 → 1,664 B | 1,736 → 1,720 B |
+| Instructions | 6.6× | 2.0× | 1.9× |
+
+- Code: 6.1 → 7.8 KB (clang objects), 4.9 → 5.9 KB linked.
+- The baseline kept its worst-case stack exactly (984 / 1,640 / 1,736 B).
+
+**Decisions and why.**
+- **Catalog first, code second.** The catalog sets the scope. Implementing what software alone can do, and saying clearly what needs hardware or a laboratory, avoids a false sense of security.
+- **Honest status per entry.** "Not implemented" and "Platform" are statuses like any other. Masking, the main defence against DPA, is not implemented, and the catalog says so on the first pages and gives a roadmap.
+- **One switch for the product, one per countermeasure for analysis.** `MLKEM_SECURE=1` is what a product sets; the individual switches let you measure the cost of each countermeasure and test them one at a time.
+- **The baseline must not pay.** All secure code is behind preprocessor switches; shuffled functions live in a header included only by the secure build; struct fields and inlining choices are conditional. The KPI report is the check.
+- **The fault simulation is a negative-control pair.** A fault that does nothing against the baseline proves nothing about the secure build, so `fault_sim_baseline` must show every fault succeeding, and `fault_sim_secure` must show every one detected.
+- **Declassify only what is public.** The constant-time check of the secure build needed `MLKEM_DECLASSIFY` on values that are public by definition (the encapsulation key and its hash, used in the pairwise test) and on alarm words, which are constant in fault-free runs.
+- **Hooks are the product's job.** The library cannot know the chip's random source or its fault policy; a predictable test generator must never end up in a product, so the library target does not link it.
+
+**Done when.**
+- The catalog PDF exists and every entry has a status and references.
+- All vectors pass in the secure build on the host and on QEMU, and with each switch alone.
+- The baseline fault simulation shows every fault EXPLOITED and the secure one every fault DETECTED.
+- The constant-time check passes for both builds.
+- The KPI report shows the cost, and the baseline figures have not moved.
+- CI is green on all jobs, including MSVC.
+
+**For another algorithm.**
+- Keep the catalog's structure, identifiers, threat model and generic entries; rewrite the "attacks on this algorithm" table and the library-specific parts.
+- Find the algorithm's sensitive points: for KEMs, the FO re-encryption comparison and decoding; for signatures (ML-DSA), the rejection loop, nonce and `y` generation, and a verify-after-sign check against faults; for hash-based signatures (SLH-DSA), faults on tree computations that produce a reusable one-time signature (protect with redundant computation and verify-after-sign).
+- Reuse `secure.h`, the platform hooks, the alarm and control-flow macros, and the fault-simulation runner; change only the injection points.
+- The pairwise consistency test becomes sign-then-verify for signature schemes.
+
+---
+
+## 13. Principles and lessons learned
+
+### 13.1 Principles
 
 | Principle | How it was applied |
 | --- | --- |
@@ -518,8 +591,10 @@ Set budgets from the design document.
 | Test what ships | `-Os` (MinSizeRel) everywhere, constant-time check on the shipped code with two compilers |
 | One build, every platform | CMake presets plus Python; same commands on Windows, Linux and CI |
 | Small commits per phase | Each phase is reviewable and can be reverted alone |
+| Security has a cost the baseline must not pay | Countermeasures behind compile-time switches; the KPI report compares baseline and secure, and the baseline figures must not move |
+| Claim only what was shown | Each catalog entry has a status; masking is marked not implemented; the fault simulation is described as a software model |
 
-### 12.2 Pitfalls met
+### 13.2 Pitfalls met
 
 | Pitfall | Symptom | Fix |
 | --- | --- | --- |
@@ -533,10 +608,14 @@ Set budgets from the design document.
 | QEMU semihosting console deadlock | QEMU 8.2 main loop hung | Abandoned in favour of memory preload |
 | Bytecode cache committed | `__pycache__` in git | `.gitignore` |
 | Tool paths on Windows CI | Chocolatey does not add QEMU and arm-gcc to PATH | Append to `GITHUB_PATH` explicitly |
+| Secure code grew the baseline | Baseline code +600 B, then stack +8 B | Shuffled NTT moved to a header used only by the secure build; extra struct field and `noinline` made conditional |
+| Constant-time check flagged the pairwise test | Valgrind reported branches on the encapsulation key, derived from secret seeds | Declassify the encapsulation key and its hash, which are public outputs |
+| Test hooks linked into the library | A predictable random source would reach any user of the secure library | Link `tests/hooks.c` only into test programs |
+| Fault simulation that proves nothing | A secure result alone does not show the fault mattered | Run every fault against the baseline too; it must be exploited |
 
 ---
 
-## 13. Checklist for a new algorithm
+## 14. Checklist for a new algorithm
 
 Copy this list into an issue and tick it off.
 
@@ -592,6 +671,18 @@ Copy this list into an issue and tick it off.
 - [ ] QEMU job in CI on Linux and Windows
 - [ ] Real-board porting notes (UART, DWT, memory map)
 
+**Security**
+- [ ] Attacker model stated (for example CC `AVA_VAN.5`, JIL attack potential)
+- [ ] Published attacks on the algorithm and its implementations listed
+- [ ] Countermeasure catalog with identifiers, status per entry and references
+- [ ] Secure build behind one switch, plus one switch per countermeasure
+- [ ] Platform hooks for the random source and the fault response; test versions kept out of the library
+- [ ] All vectors pass in the secure build and with each switch alone
+- [ ] Fault simulation: every fault exploited against the baseline, detected by the secure build
+- [ ] Constant-time check of the secure build
+- [ ] Cost of the secure build in the KPI report; baseline figures unchanged
+- [ ] What is not covered (masking, hardware, laboratory tests) stated plainly
+
 **Documentation**
 - [ ] Installation guide, user manual, CI manual (Markdown sources, generated PDFs)
 - [ ] Example code compiled and run
@@ -599,7 +690,7 @@ Copy this list into an issue and tick it off.
 
 ---
 
-## 14. Prompt sequence
+## 15. Prompt sequence
 
 The requests below reproduce this project for another algorithm. Replace `<ALG>` with its name, and `<STANDARD>` with its standard. Run them in order and check each phase's "Done when" before the next.
 
@@ -612,11 +703,12 @@ The requests below reproduce this project for another algorithm. Replace `<ALG>`
 7. `Make everything build and test on Windows 10 and Linux with the same commands (CMake presets, Python scripts, vendored dependencies, platform layer, Windows setup script) and add GitHub Actions CI for Linux gcc/clang and Windows clang/MSVC.`
 8. `Build a Cortex-M4 test setup under QEMU: firmware with a request/response protocol, a batch link and a UART link, a runner shared with real boards, measured stack and instruction counts in the reports, and a QEMU job in CI on Linux and Windows.`
 9. `Generate an installation guide, a user manual and a CI manual as PDFs, from Markdown sources.`
-10. `Update the playbook with what was different for <ALG>.`
+10. `Collect all recognised security countermeasures for high-security embedded code against a high-potential attacker and generate a catalog in PDF. It shall be possible to compile the code unsecure or secure: implement the software countermeasures behind compile-time switches, add a fault-injection simulation with the baseline as negative control, and report the cost.`
+11. `Update the playbook with what was different for <ALG>.`
 
 ---
 
-## 15. Appendix: adapting to common algorithms
+## 16. Appendix: adapting to common algorithms
 
 Starting points to check in phase 2. They are not conclusions.
 
@@ -633,10 +725,12 @@ The parts that change per algorithm are:
 - the design document;
 - the database schema's byte fields and operation names;
 - the library;
-- the runner's pass rules and the firmware's operation table.
+- the runner's pass rules and the firmware's operation table;
+- the catalog's algorithm-specific attacks, the countermeasures in the library, and the fault-injection points.
 
 Everything else is copied as it is:
 - build, CI and platform layer;
 - KPI method, budgets and reports;
 - QEMU setup and board path;
-- manual generator.
+- manual generator;
+- the catalog's structure and generic entries, `secure.h`, the platform hooks and the fault-simulation runner.
