@@ -70,7 +70,7 @@ All steps run in the `mlkem` folder.
 | Install tools | `apt-get install -y ninja-build valgrind clang llvm` | Ninja, Valgrind for the constant-time check, clang and llvm-objdump for the Cortex-M4 figures. gcc, CMake and Python come with the runner |
 | Configure | `cmake --preset <preset> -DMLKEM_KPI_ITERS=500` | Configures the build. Fewer timed calls than the default 2000 keep the job short |
 | Build | `cmake --build --preset <preset>` | Builds with warnings as errors |
-| Test | `ctest --preset <preset>` | `unit_tests`, `vectors_recompute`, `vectors_balanced`, `kpi_budgets`, `ct_check`, `ct_sanity` |
+| Test | `ctest --preset <preset>` | `unit_tests`, `vectors_recompute`, `vectors_balanced`, `vectors_secure`, `kpi_budgets`, `fault_sim_baseline`, `fault_sim_secure`, `ct_check`, `ct_sanity`, `ct_check_secure` |
 | Upload reports | `actions/upload-artifact@v4` | Runs even after a failure (`if: always()`) |
 
 ## 3.2 Job `windows`
@@ -108,6 +108,8 @@ All steps run in the `mlkem` folder.
 | A budget is exceeded | `kpi_budgets` | The decapsulation stack grows past the limit in `kpi_budgets.json` |
 | Secret-dependent code | `ct_check` (Linux) | A compiler turns a constant-time selection into a branch |
 | The constant-time check stops detecting leaks | `ct_sanity` (Linux) | Valgrind no longer reports the deliberate leak; this test is expected to fail, so CTest reports it as failed if it passes |
+| A countermeasure stops working | `fault_sim_secure` | A simulated fault is no longer detected in the secure build |
+| The fault simulation stops proving anything | `fault_sim_baseline` | A simulated fault no longer succeeds against the baseline, so the secure result shows nothing |
 | Firmware crash or hang | `qemu_*` | A hard fault exits QEMU with code 3; a hang hits the per-request timeout |
 | Tool installation | Install step | A package mirror is down. Re-run the job (section 6.3) |
 

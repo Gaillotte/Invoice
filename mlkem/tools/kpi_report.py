@@ -3,7 +3,7 @@
 
 Run by CMake (`kpi` target and the `kpi_budgets` test). Reads the manifest
 CMake writes (build/kpi_inputs.json), then:
-  1. runs kpi_bench in both modes (host stack and timing),
+  1. runs kpi_bench in every build mode (host stack and timing),
   2. cross-compiles the library for Cortex-M4 with clang, if available,
   3. measures code size with llvm-objdump (ELF and COFF, so Linux and Windows),
   4. computes the Cortex-M4 worst-case stack from the call graph,
@@ -18,7 +18,10 @@ K = {"ML-KEM-512": 2, "ML-KEM-768": 3, "ML-KEM-1024": 4}
 SIZES = {"ML-KEM-512": (800, 1632, 768), "ML-KEM-768": (1184, 2400, 1088),
          "ML-KEM-1024": (1568, 3168, 1568)}  # ek, dk, ct
 OPS = ["keygen", "encaps", "decaps", "check_ek", "check_dk"]
-MODES = ["recompute", "balanced"]
+MODES = ["recompute", "balanced", "secure"]
+TAG = {"recompute": "rec", "balanced": "bal", "secure": "sec"}
+MODE_DEFS = {"recompute": ["-DMLKEM_RECOMPUTE_R=1"], "balanced": ["-DMLKEM_RECOMPUTE_R=0"],
+             "secure": ["-DMLKEM_RECOMPUTE_R=1", "-DMLKEM_SECURE=1"]}
 ENTRY = {"keygen": "keypair_derand", "encaps": "encaps_derand", "decaps": "decaps",
          "check_ek": "check_ek", "check_dk": "check_dk"}
 EXTERNAL_FRAME = 32  # assumed frame for libc calls (memcpy, memset, memcmp)
@@ -84,10 +87,10 @@ def build_m4(clang, src_dir, out_dir):
     inc = ["-I" + os.path.join(src_dir, d) for d in ("include", "src", os.path.join("tests", "stubs"))]
     base = [clang] + ARM_TARGET + ARM_FLAGS + inc
     jobs = [("fips202.o", "fips202.c", []), ("arith.o", "arith.c", [])]
-    for mode, r in (("recompute", 1), ("balanced", 0)):
+    for mode in MODES:
         for ps in PS:
             jobs.append((os.path.join(mode, "mlkem%s.o" % PSNUM[ps]), "mlkem.c",
-                         ["-DMLKEM_K=%d" % K[ps], "-DMLKEM_RECOMPUTE_R=%d" % r]))
+                         ["-DMLKEM_K=%d" % K[ps]] + MODE_DEFS[mode]))
     for out, src, defs in jobs:
         dst = os.path.join(out_dir, out)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -150,8 +153,8 @@ def worst_case(fn, frames, calls, funcs, memo, stack=()):
         return memo[fn]
     if fn in stack:
         raise RuntimeError("recursion through %s" % fn)
-    if fn not in funcs:  # external (libc)
-        memo[fn] = (EXTERNAL_FRAME, [fn + " (libc, assumed)"])
+    if fn not in funcs:  # external (libc, or a platform hook of the secure build)
+        memo[fn] = (EXTERNAL_FRAME, [fn + " (external, assumed)"])
         return memo[fn]
     base = frames.get(fn, frames.get(fn.split(".")[0], 0))
     best, chain = 0, []
@@ -247,7 +250,7 @@ def main():
 
     def q_flash(mode, ps):
         cs = qemu[mode].get("code_size", {})
-        tag = "rec" if mode == "recompute" else "bal"
+        tag = TAG[mode]
         parts = ("fwlib_common", "fwlib_%s_%s" % (tag, PSNUM[ps]))
         if not all(p in cs for p in parts):
             return None
@@ -255,7 +258,8 @@ def main():
 
     host = {}
     common = [o for o in re.split(r"[;,]", man["host_objects"]["common"]) if o]
-    for mode, sub in (("recompute", "rec"), ("balanced", "bal")):
+    for mode in MODES:
+        sub = TAG[mode]
         for ps in PS:
             objs = common + [man["host_objects"]["%s_%s" % (sub, PSNUM[ps])]]
             host[(mode, ps)] = {}
@@ -334,6 +338,44 @@ def main():
             v["passed"], v["total"],
             "" if v.get("sample_every", 1) == 1 else " (every %dth vector)" % v["sample_every"]))
     w("")
+
+    # ---- secure build cost
+    w("## Cost of the secure build (ML-KEM-768)\n")
+    w("The secure build (`MLKEM_SECURE=1`, recompute mode) adds the countermeasures of "
+      "`src/secure.h`: redundant decryption, re-encryption and encapsulation, hardened "
+      "comparison and selection, loop and control-flow checks, a pairwise consistency test "
+      "after key generation, shuffling and random delays "
+      "(see `docs/countermeasures-catalog.pdf`). Baseline = default recompute build.\n")
+    w("| KPI | Operation | Baseline | Secure | Ratio |")
+    w("| --- | --- | ---: | ---: | ---: |")
+    ps7 = "ML-KEM-768"
+
+    def cost_row(label, op, a, b, fmt):
+        ratio = ("%.2f×" % (b / a)) if a else "—"
+        w("| %s | %s | %s | %s | %s |" % (label, op, fmt(a), fmt(b), ratio))
+    for op in OPS[:3]:
+        if have_m4:
+            cost_row("Worst-case stack, Cortex-M4", op, m4[("recompute", ps7)]["stack"][op],
+                     m4[("secure", ps7)]["stack"][op], fmt_b)
+    for op in OPS[:3]:
+        if "recompute" in qemu and "secure" in qemu:
+            cost_row("Instructions, Cortex-M4 under QEMU", op,
+                     qemu["recompute"]["by"][(ps7, op)]["insn_median"],
+                     qemu["secure"]["by"][(ps7, op)]["insn_median"], lambda v: format(v, ","))
+    for op in OPS[:3]:
+        cost_row("Median time, host", op, bench[("recompute", ps7, op)]["us_median"],
+                 bench[("secure", ps7, op)]["us_median"], lambda v: "%.0f µs" % v)
+    if have_m4:
+        cost_row("Code size, Cortex-M4 (clang objects)", "all",
+                 sum(v[0] for v in m4[("recompute", ps7)]["objects"].values()),
+                 sum(v[0] for v in m4[("secure", ps7)]["objects"].values()), fmt_b)
+    if "recompute" in qemu and "secure" in qemu and q_flash("recompute", ps7) and q_flash("secure", ps7):
+        cost_row("Linked flash, QEMU firmware (gcc)", "all", q_flash("recompute", ps7),
+                 q_flash("secure", ps7), fmt_b)
+    w("\nThe secure build's key generation includes the pairwise consistency test (an "
+      "encapsulation and a decapsulation), and its stack is the larger of key generation and "
+      "that decapsulation. Calls to the platform hooks (`mlkem_platform_random32`, "
+      "`mlkem_platform_fault`) are counted as %d B each in the worst case.\n" % EXTERNAL_FRAME)
 
     # ---- budgets
     w("## Budgets\n")

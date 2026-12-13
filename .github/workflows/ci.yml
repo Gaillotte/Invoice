@@ -31,7 +31,7 @@ jobs:
         run: cmake --preset ${{ matrix.preset }} -DMLKEM_KPI_ITERS=500
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
-      - name: Test (unit, all vectors, KPI budgets, constant time)
+      - name: Test (unit, all vectors in 3 builds, KPI budgets, fault simulation, constant time)
         run: ctest --preset ${{ matrix.preset }}
       - name: Upload reports
         if: always()
@@ -42,6 +42,7 @@ jobs:
             mlkem/build/${{ matrix.preset }}/KPI.md
             mlkem/build/${{ matrix.preset }}/kpi.json
             mlkem/build/${{ matrix.preset }}/vectors_*.md
+            mlkem/build/${{ matrix.preset }}/fault_sim_*.md
           if-no-files-found: ignore
 
   qemu:
@@ -120,7 +121,7 @@ jobs:
         run: cmake --preset ${{ matrix.preset }} -DMLKEM_KPI_ITERS=500
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
-      - name: Test (unit, all vectors, KPI budgets)
+      - name: Test (unit, all vectors in 3 builds, KPI budgets, fault simulation)
         run: ctest --preset ${{ matrix.preset }}
       - name: Upload reports
         if: always()
@@ -131,4 +132,5 @@ jobs:
             mlkem/build/${{ matrix.preset }}/KPI.md
             mlkem/build/${{ matrix.preset }}/kpi.json
             mlkem/build/${{ matrix.preset }}/vectors_*.md
+            mlkem/build/${{ matrix.preset }}/fault_sim_*.md
           if-no-files-found: ignore

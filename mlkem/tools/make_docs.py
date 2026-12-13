@@ -311,8 +311,10 @@ def parse_list(lines, i, width):
                 j += 1
                 flows.append(make_code(code, width - 14))
                 flows.append(Spacer(1, 4))
-            else:
+            elif flows and isinstance(flows[-1], Paragraph):
                 flows[-1] = Paragraph(flows[-1].text + " " + inline(l.strip()), ST["body"])
+            else:
+                flows.append(Paragraph(inline(l.strip()), ST["body"]))
                 j += 1
         items.append(ListItem(flows, leftIndent=14))
     kw = dict(bulletType="1", bulletFormat="%s.", bulletFontName=SANS_B, bulletFontSize=9.5, bulletColor=ACCENT) if ordered else \

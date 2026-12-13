@@ -2,7 +2,7 @@
 
 A FIPS 203 ML-KEM library written for small embedded devices, following the design document "Low-memory ML-KEM in C for embedded devices". It keeps at most two 512-byte polynomials and one Keccak state on the stack, and streams everything else.
 
-All 10,830 vectors in `../testvectors` pass in both memory modes, and the constant-time check reports nothing. See [`report/REPORT.md`](report/REPORT.md).
+All 10,830 vectors in `../testvectors` pass in both memory modes and in the secure build, and the constant-time check reports nothing. See [`report/REPORT.md`](report/REPORT.md).
 
 ## Documentation
 
@@ -11,6 +11,7 @@ All 10,830 vectors in `../testvectors` pass in both memory modes, and the consta
 | [`docs/install-guide.pdf`](docs/install-guide.pdf) | Installing the tools on Windows 10/11 and Linux, first build and test, troubleshooting |
 | [`docs/user-manual.pdf`](docs/user-manual.pdf) | Using the API, compiling for a microcontroller, build options, tests, reports, QEMU, real boards |
 | [`docs/ci-manual.pdf`](docs/ci-manual.pdf) | How the GitHub Actions pipeline works, reading its results, reproducing and maintaining it |
+| [`docs/countermeasures-catalog.pdf`](docs/countermeasures-catalog.pdf) | Recognised countermeasures for high-security embedded code against a high-potential attacker; which ones the secure build implements and how they are verified |
 
 The PDFs are generated from the Markdown files next to them with `python tools/make_docs.py` (needs `pip install reportlab`).
 
@@ -20,13 +21,26 @@ Stack for ML-KEM-768, including every callee. Cortex-M4 figures are worst cases 
 
 | Operation | Recompute (default), Cortex-M4 | Recompute, host | Balanced, Cortex-M4 | Balanced, host |
 | --- | ---: | ---: | ---: | ---: |
-| Key generation | 984 B | 839 B | 976 B | 903 B |
+| Key generation | 984 B | 855 B | 976 B | 919 B |
 | Encapsulation | 1,640 B | 1,543 B | 2,272 B | 2,247 B |
 | Decapsulation | 1,736 B | 1,639 B | 2,368 B | 2,343 B |
 
 Code size on a Cortex-M4 is about 6.1 KB of flash for one parameter set. Full figures, including RAM totals and timing, are in [`report/KPI.md`](report/KPI.md).
 
 There is no heap, no writable global state and no recursion. Key and ciphertext buffers belong to the caller, and the encapsulation key may sit in flash.
+
+## Baseline and secure builds
+
+The same sources compile two ways:
+
+| Build | How | What you get |
+| --- | --- | --- |
+| Baseline (default) | nothing to set, or `-DMLKEM_SECURE=0` | Constant-time code; smallest and fastest |
+| Secure | `-DMLKEM_SECURE=1` | Adds fault countermeasures (redundant computation, hardened comparisons, control-flow counter, pairwise consistency test in key generation, double-checked alarms) and side-channel hiding (shuffled NTT and loops, random delays) |
+
+Each countermeasure also has its own switch (`MLKEM_CM_REDUNDANT`, `MLKEM_CM_HARDENED`, `MLKEM_CM_CFI`, `MLKEM_CM_PCT`, `MLKEM_CM_SHUFFLE`, `MLKEM_CM_DELAY`). The secure build needs two functions from the product, declared in `include/mlkem_platform.h`: `mlkem_platform_random32` (a true random source) and `mlkem_platform_fault` (the fault response). When a fault is detected, the outputs are wiped and the call returns `MLKEM_ERR_FAULT`.
+
+Masking is not implemented. On its own, the secure build does not resist a high-potential attacker doing side-channel analysis. The catalog explains what is covered and what is not.
 
 ## How the memory is kept down
 
@@ -109,6 +123,10 @@ This builds the test firmware in `target/` with arm-none-eabi-gcc and runs all 1
 | `ct_check`, `ct_sanity` | Valgrind constant-time check and its negative control | — (no Valgrind; runs in CI, or in WSL2) | yes |
 | `qemu_recompute`, `qemu_balanced` (preset `m4-qemu`) | All vectors on an emulated Cortex-M4; measured stack, instruction counts, linked size | yes | yes |
 | `qemu_*_uart` (preset `m4-qemu`) | The board path: same firmware protocol over the UART, every 100th vector | yes | yes |
+| `vectors_secure` | All 10,830 database vectors in the secure build | yes | yes |
+| `fault_sim_baseline`, `fault_sim_secure` | Simulated fault injection at 8 points: the baseline must be exploited, the secure build must detect every fault | yes | yes |
+| `ct_check_secure` | Valgrind constant-time check of the secure build | — | yes |
+| `qemu_secure`, `qemu_secure_uart` (preset `m4-qemu`) | The secure build on the emulated Cortex-M4 | yes | yes |
 
 - **Targets.** `kpi` writes `report/KPI.md` and `report/kpi.json`. `report` runs everything and writes `report/REPORT.md`. The `kpi_budgets` test writes its copy into the build folder, so running the tests never changes tracked files.
 - **Fewer timed calls.** Configure with `-DMLKEM_KPI_ITERS=200` to reduce the number of timed calls per operation (default 2000).
@@ -120,6 +138,7 @@ This builds the test firmware in `target/` with arm-none-eabi-gcc and runs all 1
 For an embedded target, compile `src/fips202.c`, `src/arith.c` and `src/mlkem.c` with these flags:
 - `-DMLKEM_K=2|3|4` for ML-KEM-512, -768 or -1024.
 - Optionally `-DMLKEM_RECOMPUTE_R=0` for balanced mode, which is faster and uses 384·k bytes more RAM.
+- Optionally `-DMLKEM_SECURE=1` for the secure build, and provide the two functions in `include/mlkem_platform.h`.
 
 | File | Contents |
 | --- | --- |
@@ -127,12 +146,16 @@ For an embedded target, compile `src/fips202.c`, `src/arith.c` and `src/mlkem.c`
 | `src/mlkem.c` | Streamed key generation, encapsulation, decapsulation, input checks |
 | `src/arith.c`, `src/arith.h` | Montgomery/Barrett arithmetic, NTT, compression, packing |
 | `src/fips202.c`, `src/fips202.h` | Compact Keccak-f[1600], SHA3-256/512, SHAKE128/256 |
+| `src/secure.h`, `src/ntt_shuffled.h` | Countermeasure switches and macros; shuffled NTT (secure build only) |
+| `include/mlkem_platform.h` | Random-source and fault-response functions the product provides for the secure build |
 | `tests/unit_tests.c` | Hash known answers, exhaustive compression tests, NTT checks |
 | `tests/run_vectors.c` | Runs every database vector and writes the report section |
 | `tests/kpi_bench.c`, `tests/bench_common.h` | Measures peak stack and timing of every operation |
 | `tools/kpi_report.py` | Cortex-M4 call-graph stack and code size; writes `report/KPI.md` and `report/kpi.json` |
 | `kpi_budgets.json` | Stack (and optional flash) budgets checked by the `kpi_budgets` test |
 | `tests/ct_check.c` | Valgrind constant-time check |
+| `tests/fault_sim.c` | Fault-injection simulation, baseline against secure |
+| `tests/hooks.c` | Test versions of the platform functions (predictable random source: never use in a product) |
 | `tests/platform.c`, `tests/platform.h` | Clock, tick counter and stack meter for Windows and POSIX (test programs only) |
 | `tools/make_report.py` | Assembles `report/REPORT.md` |
 | `tools/unpack_db.py` | Unpacks the `.xz` database |
@@ -142,7 +165,7 @@ For an embedded target, compile `src/fips202.c`, `src/arith.c` and `src/mlkem.c`
 | `target/` | Cortex-M4 test firmware: startup, linker script, board support, request loop |
 | `tools/qemu_runner.py` | Runs the database on the firmware under QEMU or on a board; on-target KPIs |
 | `cmake/arm-none-eabi.cmake` | Toolchain file for the `m4-qemu` preset |
-| `docs/` | Installation guide, user manual and CI manual (Markdown sources and PDFs) |
+| `docs/` | Installation guide, user manual, CI manual and countermeasures catalog (Markdown sources and PDFs) |
 | `tools/make_docs.py` | Renders `docs/*.md` to PDF |
 
 ## Limits

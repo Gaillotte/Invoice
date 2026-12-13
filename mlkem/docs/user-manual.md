@@ -155,6 +155,7 @@ arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -Os -std=c99 -Iinclude -DMLKEM_K=3 \
 | --- | --- | --- |
 | `MLKEM_K` | 2, 3 or 4 (required) | ML-KEM-512, -768 or -1024. Compile `src/mlkem.c` once per parameter set you need; `arith.c` and `fips202.c` are shared |
 | `MLKEM_RECOMPUTE_R` | 1 (default) or 0 | 1 = recompute mode, 0 = balanced mode (see section 2.8) |
+| `MLKEM_SECURE` | 0 (default) or 1 | 1 = secure build: fault and side-channel countermeasures. The product must provide `mlkem_platform_random32` and `mlkem_platform_fault` (`include/mlkem_platform.h`); a detected fault wipes the outputs and returns `MLKEM_ERR_FAULT`. Each countermeasure can also be switched alone with `MLKEM_CM_*`; see `docs/countermeasures-catalog.pdf` |
 
 For several parameter sets in one image, compile `src/mlkem.c` once for each `MLKEM_K` value into separate object files. The function prefixes keep them apart.
 
@@ -228,6 +229,10 @@ On Linux, the Makefile offers the same as short commands: `make`, `make test`, `
 | `ct_sanity` | `ct` | Negative control: a deliberately leaky program that must be caught (Linux) | < 1 s |
 | `qemu_recompute`, `qemu_balanced` | `qemu` | All vectors on the emulated Cortex-M4 (`m4-qemu` preset) | 20-35 s |
 | `qemu_recompute_uart`, `qemu_balanced_uart` | `qemu` | Every 100th vector over the emulated UART, as on a board (`m4-qemu` preset) | 3 s |
+| `vectors_secure` | `vectors` | All 10,830 database vectors, secure build | 6 s |
+| `fault_sim_baseline`, `fault_sim_secure` | `fault` | Simulated fault injection at 8 points: every fault must succeed in the baseline and be detected in the secure build | < 1 s |
+| `ct_check_secure` | `ct` | Valgrind constant-time check of the secure build (Linux) | 1 s |
+| `qemu_secure`, `qemu_secure_uart` | `qemu` | The secure build on the emulated Cortex-M4 (`m4-qemu` preset) | 3-45 s |
 
 ## 4.2 Choosing tests
 

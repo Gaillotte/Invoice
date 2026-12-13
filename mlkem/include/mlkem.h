@@ -10,7 +10,9 @@
  * holds at most two 512-byte polynomials on the stack (see README.md).
  *
  * Return codes: 0 on success, MLKEM_ERR_LENGTH for a wrong input length,
- * MLKEM_ERR_INPUT for an input that fails a FIPS 203 input check.
+ * MLKEM_ERR_INPUT for an input that fails a FIPS 203 input check, and, in the
+ * secure build (MLKEM_SECURE=1, see mlkem_platform.h), MLKEM_ERR_FAULT when a
+ * countermeasure detected a fault; the outputs are then wiped.
  * Decapsulation of a well-formed but wrong ciphertext returns 0 and the
  * implicit-rejection key, as FIPS 203 requires.
  */
@@ -26,6 +28,7 @@ extern "C" {
 
 #define MLKEM_ERR_LENGTH (-1)
 #define MLKEM_ERR_INPUT  (-2)
+#define MLKEM_ERR_FAULT  (-3)  /* secure build only: a countermeasure detected a fault */
 
 #define MLKEM_SEED_BYTES 32   /* d, z and m are 32 bytes each */
 #define MLKEM_SS_BYTES   32

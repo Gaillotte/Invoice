@@ -79,7 +79,8 @@ endfunction()
 
 # ---------------------------------------------------------------- library
 # fips202 and arith are shared; mlkem.c is compiled once per parameter set
-# and memory mode.
+# and build mode: rec (recompute, default), bal (balanced) and sec (secure:
+# recompute with every countermeasure of src/secure.h, MLKEM_SECURE=1).
 add_library(mlkem_common OBJECT src/fips202.c src/arith.c)
 mlkem_target(mlkem_common)
 
@@ -87,17 +88,20 @@ set(MLKEM_PS 512 768 1024)
 set(MLKEM_K_512 2)
 set(MLKEM_K_768 3)
 set(MLKEM_K_1024 4)
-foreach(mode rec bal)
+foreach(mode rec bal sec)
   set(objs $<TARGET_OBJECTS:mlkem_common>)
   foreach(ps ${MLKEM_PS})
     add_library(mlkem${ps}_${mode} OBJECT src/mlkem.c)
     mlkem_target(mlkem${ps}_${mode})
-    if(mode STREQUAL "rec")
-      set(r 1)
-    else()
+    set(r 1)
+    set(sec 0)
+    if(mode STREQUAL "bal")
       set(r 0)
+    elseif(mode STREQUAL "sec")
+      set(sec 1)
     endif()
-    target_compile_definitions(mlkem${ps}_${mode} PRIVATE MLKEM_K=${MLKEM_K_${ps}} MLKEM_RECOMPUTE_R=${r})
+    target_compile_definitions(mlkem${ps}_${mode} PRIVATE MLKEM_K=${MLKEM_K_${ps}}
+                               MLKEM_RECOMPUTE_R=${r} MLKEM_SECURE=${sec})
     list(APPEND objs $<TARGET_OBJECTS:mlkem${ps}_${mode}>)
   endforeach()
   set(MLKEM_OBJS_${mode} ${objs})
@@ -105,7 +109,8 @@ endforeach()
 
 add_library(mlkem STATIC ${MLKEM_OBJS_rec})
 add_library(mlkem_balanced STATIC ${MLKEM_OBJS_bal})
-foreach(l mlkem mlkem_balanced)
+add_library(mlkem_secure STATIC ${MLKEM_OBJS_sec})
+foreach(l mlkem mlkem_balanced mlkem_secure)
   set_target_properties(${l} PROPERTIES LINKER_LANGUAGE C)
   target_include_directories(${l} PUBLIC include)
 endforeach()
@@ -143,12 +148,20 @@ if(UNIX)
   target_link_libraries(mlkem_platform PUBLIC Threads::Threads)
 endif()
 
+# Platform hooks for the secure build: test programs only (predictable RNG).
+# mlkem_secure itself does not link them; a product provides its own
+# mlkem_platform_random32 and mlkem_platform_fault (include/mlkem_platform.h).
+add_library(mlkem_test_hooks STATIC tests/hooks.c)
+mlkem_target(mlkem_test_hooks)
+
 # ------------------------------------------------------------------ tests
 add_executable(unit_tests tests/unit_tests.c $<TARGET_OBJECTS:mlkem_common>)
 mlkem_target(unit_tests)
 
 foreach(variant "run_vectors;mlkem;recompute" "run_vectors_balanced;mlkem_balanced;balanced"
-                "kpi_bench;mlkem;recompute" "kpi_bench_balanced;mlkem_balanced;balanced")
+                "run_vectors_secure;mlkem_secure;secure"
+                "kpi_bench;mlkem;recompute" "kpi_bench_balanced;mlkem_balanced;balanced"
+                "kpi_bench_secure;mlkem_secure;secure")
   list(GET variant 0 exe)
   list(GET variant 1 lib)
   list(GET variant 2 mode)
@@ -162,8 +175,24 @@ foreach(variant "run_vectors;mlkem;recompute" "run_vectors_balanced;mlkem_balanc
   mlkem_target(${exe})
   target_compile_definitions(${exe} PRIVATE MODE_NAME="${mode}")
   target_link_libraries(${exe} PRIVATE ${lib} mlkem_platform)
+  if(lib STREQUAL "mlkem_secure")
+    target_link_libraries(${exe} PRIVATE mlkem_test_hooks)
+  endif()
 endforeach()
 
+# Fault-injection simulation (ML-KEM-768): the same scenarios against the
+# baseline build (every fault must be exploitable: negative control) and the
+# secure build (every fault must be detected).
+foreach(sec 0 1)
+  if(sec)
+    set(exe fault_sim_secure)
+  else()
+    set(exe fault_sim_baseline)
+  endif()
+  add_executable(${exe} tests/fault_sim.c src/mlkem.c tests/hooks.c $<TARGET_OBJECTS:mlkem_common>)
+  mlkem_target(${exe})
+  target_compile_definitions(${exe} PRIVATE MLKEM_K=3 MLKEM_SECURE=${sec} MLKEM_FAULT_SIM FS_SECURE=${sec})
+endforeach()
 
 # --------------------------------------------------- constant-time check
 # Valgrind memcheck: Linux (and other Valgrind platforms) only.
@@ -172,7 +201,7 @@ include(CheckIncludeFile)
 check_include_file(valgrind/memcheck.h MLKEM_HAVE_MEMCHECK_H)
 if(MLKEM_VALGRIND AND MLKEM_HAVE_MEMCHECK_H AND NOT WIN32)
   set(MLKEM_CT ON)
-  foreach(kind ct sanity)
+  foreach(kind ct sanity secure)
     set(objs "")
     foreach(ps ${MLKEM_PS})
       add_library(mlkem${ps}_${kind} OBJECT src/mlkem.c)
@@ -181,11 +210,16 @@ if(MLKEM_VALGRIND AND MLKEM_HAVE_MEMCHECK_H AND NOT WIN32)
       target_compile_definitions(mlkem${ps}_${kind} PRIVATE MLKEM_CT_TEST MLKEM_K=${MLKEM_K_${ps}})
       if(kind STREQUAL "sanity")
         target_compile_definitions(mlkem${ps}_${kind} PRIVATE MLKEM_CT_NO_DECLASSIFY)
+      elseif(kind STREQUAL "secure")
+        target_compile_definitions(mlkem${ps}_${kind} PRIVATE MLKEM_SECURE=1)
       endif()
       list(APPEND objs $<TARGET_OBJECTS:mlkem${ps}_${kind}>)
     endforeach()
     if(kind STREQUAL "ct")
       set(exe ct_check)
+    elseif(kind STREQUAL "secure")
+      set(exe ct_check_secure)
+      list(APPEND objs tests/hooks.c)
     else()
       set(exe ct_sanity)
     endif()
@@ -210,7 +244,7 @@ find_program(MLKEM_OBJDUMP
   HINTS "${_clang_dir}")
 
 set(_host_objs "")
-foreach(mode rec bal)
+foreach(mode rec bal sec)
   foreach(ps ${MLKEM_PS})
     string(APPEND _host_objs "    \"${mode}_${ps}\": \"$<JOIN:$<TARGET_OBJECTS:mlkem${ps}_${mode}>,>\",\n")
   endforeach()
@@ -225,7 +259,8 @@ file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/kpi_inputs.json" CONTENT "{
   \"objdump\": \"${MLKEM_OBJDUMP}\",
   \"bench\": {
     \"recompute\": \"$<TARGET_FILE:kpi_bench>\",
-    \"balanced\": \"$<TARGET_FILE:kpi_bench_balanced>\"
+    \"balanced\": \"$<TARGET_FILE:kpi_bench_balanced>\",
+    \"secure\": \"$<TARGET_FILE:kpi_bench_secure>\"
   },
   \"host_objects\": {
 ${_host_objs}    \"common\": \"$<JOIN:$<TARGET_OBJECTS:mlkem_common>,;>\"
@@ -242,24 +277,27 @@ set(MLKEM_KPI_CMD Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/kpi
 add_custom_target(kpi
   COMMAND ${MLKEM_KPI_CMD} --out-md "${CMAKE_CURRENT_SOURCE_DIR}/report/KPI.md"
           --out-json "${CMAKE_CURRENT_SOURCE_DIR}/report/kpi.json"
-  DEPENDS kpi_bench kpi_bench_balanced mlkem mlkem_balanced
+  DEPENDS kpi_bench kpi_bench_balanced kpi_bench_secure mlkem mlkem_balanced mlkem_secure
   USES_TERMINAL)
 
 # `report`: everything, writes report/REPORT.md (runs `kpi` first).
 set(_ct_args "")
 if(MLKEM_CT)
   set(_ct_args --valgrind "${MLKEM_VALGRIND}" --ct-check $<TARGET_FILE:ct_check>
-               --ct-sanity $<TARGET_FILE:ct_sanity>)
+               --ct-sanity $<TARGET_FILE:ct_sanity> --ct-check-secure $<TARGET_FILE:ct_check_secure>)
 endif()
 add_custom_target(report
   COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_report.py"
           --unit-tests $<TARGET_FILE:unit_tests>
           --run-vectors $<TARGET_FILE:run_vectors>
           --run-vectors-balanced $<TARGET_FILE:run_vectors_balanced>
+          --run-vectors-secure $<TARGET_FILE:run_vectors_secure>
+          --fault-sim $<TARGET_FILE:fault_sim_baseline> $<TARGET_FILE:fault_sim_secure>
           ${_ct_args}
           --db "${MLKEM_DB}" --manifest "${CMAKE_BINARY_DIR}/kpi_inputs.json"
           --out "${CMAKE_CURRENT_SOURCE_DIR}/report/REPORT.md"
-  DEPENDS kpi unit_tests run_vectors run_vectors_balanced vectors_db
+  DEPENDS kpi unit_tests run_vectors run_vectors_balanced run_vectors_secure
+          fault_sim_baseline fault_sim_secure vectors_db
   USES_TERMINAL)
 
 # ------------------------------------------------------------------ CTest
@@ -273,12 +311,19 @@ add_test(NAME vectors_balanced COMMAND run_vectors_balanced --db "${MLKEM_DB}"
 add_test(NAME kpi_budgets COMMAND ${MLKEM_KPI_CMD}
          --out-md "${CMAKE_BINARY_DIR}/KPI.md" --out-json "${CMAKE_BINARY_DIR}/kpi.json")
 set_tests_properties(kpi_budgets PROPERTIES TIMEOUT 3600 RUN_SERIAL TRUE LABELS kpi)
-set_tests_properties(vectors_recompute vectors_balanced PROPERTIES TIMEOUT 1800 LABELS vectors)
+add_test(NAME vectors_secure COMMAND run_vectors_secure --db "${MLKEM_DB}"
+         --out "${CMAKE_BINARY_DIR}/vectors_secure.md")
+set_tests_properties(vectors_recompute vectors_balanced vectors_secure PROPERTIES TIMEOUT 1800 LABELS vectors)
+add_test(NAME fault_sim_baseline COMMAND fault_sim_baseline --out "${CMAKE_BINARY_DIR}/fault_sim_baseline.md")
+add_test(NAME fault_sim_secure COMMAND fault_sim_secure --out "${CMAKE_BINARY_DIR}/fault_sim_secure.md")
+set_tests_properties(fault_sim_baseline fault_sim_secure PROPERTIES LABELS fault)
 if(MLKEM_CT)
   add_test(NAME ct_check COMMAND "${MLKEM_VALGRIND}" -q --error-exitcode=1 $<TARGET_FILE:ct_check>)
   # Negative control: rho left marked secret, so memcheck must report the
   # rejection sampling. Shows the check can see secret-dependent branches.
   add_test(NAME ct_sanity COMMAND "${MLKEM_VALGRIND}" -q --error-exitcode=1 $<TARGET_FILE:ct_sanity>)
   set_tests_properties(ct_sanity PROPERTIES WILL_FAIL TRUE)
-  set_tests_properties(ct_check ct_sanity PROPERTIES LABELS ct TIMEOUT 1800)
+  # The secure build must stay constant-time too.
+  add_test(NAME ct_check_secure COMMAND "${MLKEM_VALGRIND}" -q --error-exitcode=1 $<TARGET_FILE:ct_check_secure>)
+  set_tests_properties(ct_check ct_sanity ct_check_secure PROPERTIES LABELS ct TIMEOUT 1800)
 endif()

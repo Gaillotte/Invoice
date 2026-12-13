@@ -97,3 +97,29 @@ void fw_exit(int code)
   for (;;) {
   }
 }
+
+/* Platform hooks of the secure build (include/mlkem_platform.h).
+ * QEMU's mps2-an386 has no TRNG, so the random words come from a xorshift
+ * generator: enough to exercise shuffling and delays, NOT for a product.
+ * A real board reads its TRNG here (e.g. the STM32 RNG peripheral). */
+#include "mlkem_platform.h"
+
+volatile int fw_fault_count = 0;
+
+uint32_t mlkem_platform_random32(void)
+{
+  static uint32_t s = 0x2545F491u;
+  s ^= s << 13;
+  s ^= s >> 17;
+  s ^= s << 5;
+  return s;
+}
+
+/* A product erases its keys and stops after a few faults. The test firmware
+ * only counts; the library then returns MLKEM_ERR_FAULT, which the host
+ * runner reports as a failed vector. */
+void mlkem_platform_fault(int where)
+{
+  (void)where;
+  fw_fault_count++;
+}
