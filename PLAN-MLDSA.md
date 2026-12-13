@@ -2,7 +2,7 @@
 
 This plan applies `PLAYBOOK.md` to ML-DSA (FIPS 204). The result is one embedded post-quantum library holding both ML-KEM and ML-DSA. They share one Keccak, one build, one test and report pipeline, one firmware, one CI and one set of manuals.
 
-It is a proposal. Figures marked *target* are hypotheses for the design phase to confirm or replace. Chapter 9 lists the decisions to take before starting.
+It is a proposal. Figures marked *target* are hypotheses for the design phase to confirm or replace. Chapter 10 lists the decisions to take before starting.
 
 ## Contents
 
@@ -10,11 +10,12 @@ It is a proposal. Figures marked *target* are hypotheses for the design phase to
 2. [Why ML-DSA is harder than ML-KEM on a small device](#2-why-ml-dsa-is-harder-than-ml-kem-on-a-small-device)
 3. [Combined library architecture](#3-combined-library-architecture)
 4. [Phases](#4-phases)
-5. [Low-memory design ideas for ML-DSA](#5-low-memory-design-ideas-for-ml-dsa)
-6. [Test vectors](#6-test-vectors)
-7. [Security for ML-DSA](#7-security-for-ml-dsa)
-8. [Risks](#8-risks)
-9. [Decisions to take first](#9-decisions-to-take-first)
+5. [The ML-DSA design document](#5-the-ml-dsa-design-document)
+6. [Low-memory design ideas for ML-DSA](#6-low-memory-design-ideas-for-ml-dsa)
+7. [Test vectors](#7-test-vectors)
+8. [Security for ML-DSA](#8-security-for-ml-dsa)
+9. [Risks](#9-risks)
+10. [Decisions to take first](#10-decisions-to-take-first)
 
 ---
 
@@ -109,7 +110,7 @@ int  mldsa65_sign_mu(uint8_t sig[3309], const uint8_t mu[64], const uint8_t rnd[
 int  mldsa65_verify_mu(const uint8_t *sig, size_t siglen, const uint8_t mu[64], const uint8_t *pk);
 ```
 
-HashML-DSA (pre-hash) and input checks (`check_pk`, `check_sk`) are listed as scope decisions in chapter 9.
+HashML-DSA (pre-hash) and input checks (`check_pk`, `check_sk`) are listed as scope decisions in chapter 10.
 
 ---
 
@@ -122,15 +123,15 @@ Each phase ends with a commit, all tests green, and the ML-KEM "no regression" c
 | 0 | **Restructure** (new) | Move the existing code into the combined layout; rename shared symbols; add the `PQC_*` build options; adapt CI, tools and manuals | Behaviour unchanged: all ML-KEM tests pass, report and KPI figures identical, CI green |
 | 1 | Understand ML-DSA (ch. 2) | Operations, parameter sets, sizes, primitives, the rejection loop and its expected number of attempts | Written summary agreed |
 | 2 | Survey (ch. 3) | FIPS 204 and errata; IETF and agency profiles (e.g. CNSA 2.0); implementations (reference, pqm4, mlkem-native's sister project mldsa-native, low-memory papers); attacks; vector sources | State-of-play page published |
-| 3 | Low-memory design (ch. 4) | Naive budget; streaming rules (chapter 5 below); data flow per operation; API; stack targets; constant time; test plan | `Low-memory ML-DSA in C for embedded devices.pdf` committed |
-| 4 | Vector database (ch. 5) | Fetch and build scripts for ML-DSA sources (chapter 6 below); provenance check: draft vs final FIPS 204 | `testvectors/mldsa/` committed with counts and hashes |
+| 3 | Low-memory design (ch. 4) | The ML-DSA design document, with the same depth as the ML-KEM one: contents in chapter 5, memory ideas in chapter 6 | `Low-memory ML-DSA in C for embedded devices.pdf` committed, and reviewed with you before any code |
+| 4 | Vector database (ch. 5) | Fetch and build scripts for ML-DSA sources (chapter 7 below); provenance check: draft vs final FIPS 204 | `testvectors/mldsa/` committed with counts and hashes |
 | 5 | Library and runner (ch. 6) | `src/mldsa/`; unit tests (NTT, decompose, hints, packing, samplers); runner with pass rules; Valgrind check | All vectors pass in every memory mode; constant-time check clean |
 | 6 | KPI (ch. 7) | Same method; budgets for ML-DSA; combined-image section | `KPI.md` has both algorithms; budgets met |
 | 7 | Embedded strategy (ch. 8) | Nothing new: reuse | — |
 | 8 | Portable build and CI (ch. 9) | Add the new targets to the presets and CI | 6 jobs green with both algorithms |
 | 9 | QEMU Cortex-M4 (ch. 10) | ML-DSA operation codes in the firmware; runner `plan()` for ML-DSA; field buffer sized for messages up to the largest vector (several KB) | All ML-DSA vectors pass under QEMU in both links; measured stack below the static bound |
 | 10 | Manuals (ch. 11) | Install guide, user manual and CI manual cover both algorithms | PDFs regenerated |
-| 11 | Security (ch. 12) | Catalog extended with ML-DSA attacks and countermeasures; secure build for ML-DSA; fault simulation (chapter 7 below) | Baseline exploited / secure detected for every ML-DSA fault point; secure vectors pass |
+| 11 | Security (ch. 12) | Catalog extended with ML-DSA attacks and countermeasures; secure build for ML-DSA; fault simulation (chapter 8 below) | Baseline exploited / secure detected for every ML-DSA fault point; secure vectors pass |
 | 12 | Playbook | What was different for a signature scheme and for combining algorithms | `PLAYBOOK.md` updated |
 
 **Why restructure first (phase 0).** ML-DSA then lands directly in its final place, and the risky part (moving and renaming working code) is done while there is only one algorithm to re-check. The alternative, building ML-DSA in its own folder and merging at the end, means migrating two codebases at once and duplicating Keccak in the meantime.
@@ -139,9 +140,51 @@ Each phase ends with a commit, all tests green, and the ML-KEM "no regression" c
 
 ---
 
-## 5. Low-memory design ideas for ML-DSA
+## 5. The ML-DSA design document
 
-To be confirmed and quantified in phase 3. Each idea mirrors an ML-KEM technique or is specific to ML-DSA.
+Phase 3 produces `Low-memory ML-DSA in C for embedded devices.pdf`, the counterpart of `Low-memory ML-KEM in C for embedded devices.pdf`. It is made the same way and has the same depth: a reader should be able to follow, step by step, how every operation is implemented and where every byte of RAM goes, before any code exists. The library is then checked against it. Expected length: about 14 to 18 pages, more than the 11 pages of ML-KEM, because of the signing loop and the three message interfaces.
+
+### 5.1 Contents
+
+| # | Chapter | What it contains | ML-KEM counterpart |
+| --- | --- | --- | --- |
+| 1 | Summary, goals and non-goals | Bit-exact FIPS 204 for ML-DSA-44, -65 and -87; lowest peak RAM with a documented worst case; constant time; C99 with no heap, VLAs, recursion or mutable globals; target microcontrollers. Non-goals: maximum speed, assembly, full physical protection | Same chapter |
+| 2 | Memory budget | Every object of a reference-style layout with its size (Â, s1, s2, t0, t1, y, w, w0, w1, z, h, c, μ, seeds) per parameter set; low-memory figures for recompute and balanced modes, per operation | Same, with the table of naive vs streamed RAM |
+| 3 | Streaming rules | The ML-KEM rules that still apply (matrix sampled on use, one accumulator, packed vectors in caller buffers, write outputs at once, one Keccak state, recompute when RAM is tight), plus ML-DSA rules: sparse multiplication by c, regenerate y, hash w1 row by row, use the signature buffer as workspace, wipe on every rejection, absorb the message incrementally | The eight streaming rules |
+| 4 | Data flow: key generation | ξ → (ρ, ρ′, K); t = A·s1 + s2 row by row; Power2Round; t1 packed into pk and t0 into sk as soon as each row is final; tr = H(pk) computed while pk is written. RAM held at each step | KeyGen data flow |
+| 5 | Data flow: signing | μ = H(tr ‖ M′) streamed; ρ″ from K, rnd and μ; then the attempt loop: (a) w = A·y row by row, w1 absorbed into the hash for c̃; (b) c = SampleInBall(c̃); (c) z = y + c·s1 per polynomial into the signature, norm check; (d) second pass for r0 = LowBits(w − c·s2) and the hints, with c·t0; (e) accept, or wipe and restart with κ += l. RAM held at each step, for each memory mode, and the number of matrix passes per attempt | Encaps and Decaps data flows |
+| 6 | The rejection loop in detail | Why each check exists; expected attempts per parameter set; what is public (the restart decision) and what is secret (the values behind it); a hard cap on attempts and what happens when it is hit; zeroization between attempts | No counterpart (ML-KEM has fixed control flow) |
+| 7 | Data flow: verification | Decode the signature and check its encoding (hint order and count, z range) before any computation; μ streamed; w′ = A·z − c·t1·2^d row by row with z transformed per row (recompute) or once (balanced); UseHint; w1′ absorbed; compare c̃ | Decaps comparison without storage |
+| 8 | Message interfaces | Pure ML-DSA with context (M′ = 0 ‖ len(ctx) ‖ ctx ‖ M), HashML-DSA (pre-hash OID and digest), external μ; the streaming μ API so a message never has to be in RAM | No counterpart |
+| 9 | Arithmetic | q = 8,380,417; 32-bit Montgomery and reduction; 8-layer NTT and its constants; Power2Round, Decompose, HighBits, LowBits, MakeHint, UseHint; sparse c·s multiplication; rejection samplers (ExpandA, ExpandS, ExpandMask, SampleInBall); bit packing for every field width. All constant time, with the techniques used (no division by secret values, barriers) | Montgomery, Barrett, NTT, compression |
+| 10 | API | Functions and buffer sizes for the three sets; caller-owned buffers; sk and pk may be in flash; `_internal` functions taking ξ and rnd as arguments for tests; deterministic and hedged signing; return codes | Same chapter |
+| 11 | Stack estimates | Per operation, per parameter set and per mode, counted from buffer sizes. These become the KPI budgets in phase 6 | Same; the estimates became budgets |
+| 12 | Combined library | What is shared with ML-KEM (Keccak with incremental absorb, helpers, platform hooks, `secure.h`), symbol prefixes, build options, combined flash and the fact that the stack budget is the larger of the two algorithms, not the sum | No counterpart |
+| 13 | Side-channel and fault notes | Constant-time requirements per function; known attacks on signing (fault on deterministic signing, loop-abort, skipped checks, leakage of c·s1 and y); options left out (masking) and what they would cost; pointers to the countermeasures catalog | Same chapter |
+| 14 | Test plan | Unit tests per arithmetic function; database vectors with pass rules per operation and interface; negative controls; constant-time check; KPI; QEMU | Same chapter |
+| A | Appendix: sizes | pk, sk, signature, field widths, k, l, η, τ, β, γ1, γ2, ω per parameter set | Size table |
+
+### 5.2 Points the document must settle
+
+These questions decide function signatures and buffer use, so the document answers them before coding:
+- **Hash order.** c̃ needs all of w1 before any z can be checked, and the hints need w0 after c is known. The document fixes how many passes over A·y each attempt makes in each mode, and their cost.
+- **The signature buffer as workspace.** z is written into the caller's buffer before the attempt is accepted. The document states what the buffer holds after a rejection or an error (wiped) and that a caller must not read it unless the call succeeds.
+- **Packed secrets.** It must show that s1, s2 and t0 can be read coefficient by coefficient from sk in any order the data flow needs, and give the cost of unpacking.
+- **Worst case.** The stack does not depend on the number of attempts, but the time does. The document gives the expected and the capped worst-case time.
+- **Bit-exactness traps.** Spots where a low-memory reordering could change the output: the order bytes are absorbed into each hash, the κ increment, the hint encoding, and the final-standard changes from the draft.
+
+### 5.3 Review gate
+
+The design document is reviewed with you before phase 5 starts, as the ML-KEM one was. Done when:
+- every intermediate object has a place: on the stack, in a caller buffer, or recomputed;
+- the peak RAM of each operation is estimated for each set and mode;
+- each data flow has been checked step by step against the FIPS 204 algorithms (key generation, signing, verification, and their internal variants).
+
+---
+
+## 6. Low-memory design ideas for ML-DSA
+
+To be confirmed and quantified in the design document (chapter 5). Each idea mirrors an ML-KEM technique or is specific to ML-DSA.
 
 | Object | Reference | Low-memory approach |
 | --- | --- | --- |
@@ -164,7 +207,7 @@ Constant time: the rejection decisions themselves (restart or not) are public by
 
 ---
 
-## 6. Test vectors
+## 7. Test vectors
 
 Sources to check in phase 2. The final list depends on what each provides for FIPS 204 final.
 
@@ -187,7 +230,7 @@ Sources to check in phase 2. The final list depends on what each provides for FI
 
 ---
 
-## 7. Security for ML-DSA
+## 8. Security for ML-DSA
 
 **New catalog entries.** These are specific to signatures; the existing generic entries still apply.
 
@@ -216,7 +259,7 @@ Sources to check in phase 2. The final list depends on what each provides for FI
 
 ---
 
-## 8. Risks
+## 9. Risks
 
 | Risk | Effect | Mitigation |
 | --- | --- | --- |
@@ -226,11 +269,11 @@ Sources to check in phase 2. The final list depends on what each provides for FI
 | Vector sources follow the draft standard | False failures or false passes | Provenance check before loading |
 | Large messages in the firmware | The field buffer has to hold the largest test message | Size it from the database; the streaming API means products never need this |
 | Constant-time check of the rejection loop | Valgrind reports the restart decision as secret-dependent | Declassify only the final decision, which is public by design, and document it |
-| Scope creep (HashML-DSA, external μ, input checks) | More code and vectors | Decide the scope first (chapter 9) |
+| Scope creep (HashML-DSA, external μ, input checks) | More code and vectors | Decide the scope first (chapter 10) |
 
 ---
 
-## 9. Decisions to take first
+## 10. Decisions to take first
 
 | # | Decision | Recommendation |
 | --- | --- | --- |
