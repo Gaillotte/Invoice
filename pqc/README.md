@@ -15,6 +15,8 @@ All 10,830 ML-KEM vectors and all 4,273 ML-DSA vectors in `../testvectors` pass 
 | [`docs/user-manual.pdf`](docs/user-manual.pdf) | Using the API, compiling for a microcontroller, build options, tests, reports, QEMU, real boards |
 | [`docs/ci-manual.pdf`](docs/ci-manual.pdf) | How the GitHub Actions pipeline works, reading its results, reproducing and maintaining it |
 | [`docs/mldsa-design.pdf`](docs/mldsa-design.pdf) | How ML-DSA is implemented with the least RAM: data flows, rejection loop, memory budget, measured figures |
+| [`docs/slides/pqc-intro-slides.pdf`](docs/slides/pqc-intro-slides.pdf) | Introduction to ML-KEM and ML-DSA: how the algorithms work, keys, operations (source: `pqc-intro-slides.html`; rebuild with `node tools/render_slides.js`) |
+| [`docs/slides/pqc-slides.pdf`](docs/slides/pqc-slides.pdf) | Design and KPI slides for both algorithms (source: `pqc-slides.html`) |
 | [`docs/survey/mldsa-survey.html`](docs/survey/mldsa-survey.html) | ML-DSA state of play: standard, implementations, low-memory techniques, vectors, attacks, sources |
 | [`testapp/README.md`](testapp/README.md) | TESTAPP: a small application that checks both algorithms with a few embedded vectors, without the database |
 | [`docs/countermeasures-catalog.pdf`](docs/countermeasures-catalog.pdf) | Recognised countermeasures for high-security embedded code against a high-potential attacker; which ones the secure build implements and how they are verified |

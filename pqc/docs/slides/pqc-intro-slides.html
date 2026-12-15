@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ML-KEM and ML-DSA: how they work</title>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+@page{size:1280px 720px;margin:0}
+:root{--ink:#111418;--mute:#59606b;--rule:#e2e5e9;--red:#e6261f;--blue:#0a5cff;--amber:#ffb400;--green:#00a05a;--card:#f4f5f7}
+*{box-sizing:border-box}
+html,body{margin:0;background:#fff;color:var(--ink);font:22px/1.4 Figtree,"DejaVu Sans",sans-serif}
+.s{width:1280px;height:720px;position:relative;overflow:hidden;padding:56px 72px 60px 112px;page-break-after:always;break-after:page}
+.s::before{content:"";position:absolute;left:44px;top:0;bottom:0;width:14px;background:var(--c,var(--red))}
+.s::after{content:attr(data-n);position:absolute;right:40px;bottom:24px;font-size:15px;color:var(--mute)}
+.foot{position:absolute;left:112px;bottom:24px;font-size:15px;color:var(--mute)}
+.kem{--c:var(--blue)}.dsa{--c:var(--red)}.both{--c:var(--green)}
+.stop{position:absolute;left:31px;top:62px;width:40px;height:40px;border-radius:50%;background:#fff;border:8px solid var(--c,var(--red))}
+h1{font-size:60px;line-height:1.04;margin:0 0 18px;font-weight:800}
+h2{font-size:40px;line-height:1.08;margin:0 0 22px;font-weight:800;max-width:1050px}
+h3{font-size:24px;margin:0 0 8px;font-weight:800}
+p{margin:0 0 12px}
+.lead{font-size:26px;color:var(--mute);max-width:900px}
+.tag{display:inline-block;font-weight:800;font-size:17px;color:#fff;background:var(--c);padding:3px 12px;border-radius:14px;margin-bottom:14px}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:40px}
+.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:28px}
+.g21{display:grid;grid-template-columns:1.25fr 1fr;gap:40px}
+.card{background:var(--card);border-radius:10px;padding:20px 24px}
+.eq{font-family:"JetBrains Mono","DejaVu Sans Mono",monospace;font-size:24px;background:var(--card);border-left:6px solid var(--c);padding:14px 20px;margin:10px 0 16px;border-radius:4px}
+ul{margin:0;padding-left:1.1em}li{margin:0 0 9px}
+small,.small{font-size:17px;color:var(--mute)}
+table{border-collapse:collapse;width:100%;font-size:19px}
+th,td{padding:7px 10px;border-bottom:1px solid var(--rule);text-align:left}
+th{font-weight:800;border-bottom:2px solid var(--ink)}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+tr.hl td{background:#fff4d6;font-weight:600}
+.big{font-size:64px;font-weight:800;line-height:1;display:block;color:var(--c)}
+.fig{border-top:5px solid var(--ink);padding-top:10px;font-size:18px;color:var(--mute)}
+.fig b{display:block;font-size:44px;line-height:1.05;color:var(--ink);font-weight:800}
+.bar{display:grid;grid-template-columns:300px 1fr;gap:16px;align-items:center;margin:14px 0;font-size:19px}
+.bar>div:last-child{height:34px;position:relative}
+.fill{height:100%;border-radius:17px;display:flex;align-items:center;padding-left:12px;font-weight:800;color:#fff;font-size:16px;white-space:nowrap}
+.fill.out{color:var(--ink)}
+.steps{display:flex;gap:0;margin:18px 0}
+.st{flex:1;border-top:10px solid var(--c);padding:14px 14px 0 0;position:relative;font-size:18px}
+.st::before{content:"";position:absolute;top:-19px;left:0;width:28px;height:28px;border-radius:50%;background:#fff;border:7px solid var(--c)}
+.st b{display:block;font-size:20px;margin-bottom:4px}
+.st.alt{--c:var(--amber)}
+.mat{display:flex;align-items:center;gap:14px;font-family:"JetBrains Mono",monospace;font-size:30px;margin:10px 0}
+.grid{display:grid;gap:4px}
+.grid i{display:block;width:34px;height:34px;border-radius:4px;background:var(--c)}
+.grid i.sv{background:var(--amber)}.grid i.e{background:#c9ced6}.grid i.t{background:var(--ink)}
+.flow{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-top:8px}
+.flow div{background:var(--card);border-radius:8px;padding:12px 14px;font-size:17px;border-top:6px solid var(--c)}
+.flow div b{display:block;font-size:19px;margin-bottom:4px}
+.flow div em{display:block;font-style:normal;font-weight:800;color:var(--c);margin-top:6px}
+.cover h1{font-size:72px;max-width:1000px}
+.cover .lead{margin-bottom:40px}
+.legend{display:flex;gap:26px;font-size:18px;color:var(--mute);margin-top:10px}
+.legend span::before{content:"";display:inline-block;width:16px;height:16px;border-radius:3px;margin-right:6px;vertical-align:-2px;background:var(--k)}
+.loop{border:4px dashed var(--amber);border-radius:16px;padding:16px 20px;position:relative;margin-top:6px}
+.loop::after{content:"rejected: κ += l, try again";position:absolute;right:16px;top:-15px;background:#fff;padding:0 8px;font-weight:800;color:#b07a00;font-size:17px}
+.note{font-size:17px;color:var(--mute);margin-top:10px}
+
+.lanes{display:grid;grid-template-columns:330px 1fr 330px;gap:20px;margin-top:10px}
+.lane{background:var(--card);border-radius:10px;padding:16px 18px;min-height:250px}
+.lane>b{display:block;font-size:22px;margin-bottom:10px}
+.op{background:#fff;border-left:6px solid var(--c);border-radius:4px;padding:10px 12px;font-family:"JetBrains Mono","DejaVu Sans Mono",monospace;font-size:18px}
+.op span{display:block;font-family:Figtree,"DejaVu Sans",sans-serif;font-size:15px;color:var(--mute);margin-top:4px}
+.wire{padding-top:56px}
+.msg{border-bottom:4px solid var(--c);padding:6px 0;font-weight:800;font-size:19px;color:var(--c)}
+.msg.r{text-align:right}.msg.l{text-align:left}
+.row{display:grid;grid-template-columns:34px 1fr;gap:10px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--rule);font-size:20px}
+.row>b:first-child{display:inline-block;width:28px;height:28px;line-height:28px;text-align:center;border-radius:50%;background:var(--c);color:#fff;font-size:15px}
+.layout{display:flex;height:38px;border-radius:6px;overflow:hidden;margin:8px 0 4px;font-size:15px;font-weight:800;color:#fff}
+.layout span{display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden;min-width:0}
+.ring{display:flex;height:40px;border-radius:6px;overflow:hidden;margin-top:8px;color:#fff;font-weight:800}
+.ring span{display:flex;align-items:center;justify-content:center}
+.ringlab{display:flex;justify-content:space-between;font-size:16px;color:var(--mute);margin-top:4px}
+.ol{margin:0;padding-left:1.3em;font-size:20px}.ol li{margin-bottom:8px}
+.dist{margin:14px 0 14px}
+.drow{display:grid;grid-template-columns:150px 1fr;gap:12px;align-items:center;margin:6px 0;font-size:17px}
+.dbar{position:relative;height:26px;background:#f4f5f7;border-radius:4px}
+.dbar i{position:absolute;top:0;bottom:0;border-radius:4px}
+.dscale{display:flex;justify-content:space-between;margin-left:162px;font-size:15px;color:var(--mute)}
+</style>
+</head>
+<body>
+
+<!-- 1 -->
+<section class="s cover both" data-n="1">
+<span class="stop"></span>
+<div class="tag">ML-KEM · FIPS 203 &nbsp;&nbsp; ML-DSA · FIPS 204</div>
+<h1>How ML-KEM and ML-DSA work</h1>
+<p class="lead">An introduction to the two post-quantum algorithms standardised by NIST: the mathematics they rest on, how keys are generated and managed, and what happens inside encapsulation, decapsulation, signing and verification.</p>
+<div class="g3" style="max-width:1050px">
+<div class="fig"><b>Toolbox</b>polynomials, noise, hashes</div>
+<div class="fig"><b>ML-KEM</b>agree on a shared secret key</div>
+<div class="fig"><b>ML-DSA</b>sign and verify messages</div>
+</div>
+<p class="foot">Some maths, not every detail: the goal is to understand the mechanism. The full rules are in FIPS 203 and FIPS 204.</p>
+</section>
+
+<!-- 2 -->
+<section class="s both" data-n="2">
+<span class="stop"></span>
+<h2>Why new algorithms, and what each one is for</h2>
+<div class="g2">
+<div>
+<p>A large quantum computer running <b>Shor's algorithm</b> would solve factoring and discrete logarithms, which breaks RSA, Diffie–Hellman and elliptic curves. Data recorded today can be decrypted later ("harvest now, decrypt later").</p>
+<p>In August 2024 NIST published replacements built on <b>lattices</b>, a problem with no known efficient quantum attack.</p>
+<table style="margin-top:14px">
+<tr><th>Job</th><th>Today</th><th>Post-quantum</th></tr>
+<tr><td>Agree on a key</td><td>ECDH, RSA key transport</td><td><b>ML-KEM</b> (FIPS 203)</td></tr>
+<tr><td>Sign, authenticate</td><td>ECDSA, EdDSA, RSA</td><td><b>ML-DSA</b> (FIPS 204)</td></tr>
+</table>
+</div>
+<div>
+<div class="card" style="border-top:6px solid var(--blue)"><h3>ML-KEM: key encapsulation</h3><p style="margin:0">Bob uses Alice's public key to send her a fresh 32-byte secret. Both end with the same key, which then protects the session (AES, ChaCha20…).</p></div>
+<div class="card" style="border-top:6px solid var(--red);margin-top:18px"><h3>ML-DSA: digital signature</h3><p style="margin:0">Alice signs a message with her private key; anyone with her public key can check that she signed it and that it was not changed.</p></div>
+<p class="note">Both come from the CRYSTALS family (Kyber and Dilithium) and share the same mathematical toolbox.</p>
+</div>
+</div>
+</section>
+
+<!-- 3 -->
+<section class="s both" data-n="3">
+<span class="stop"></span>
+<div class="tag">Toolbox 1</div>
+<h2>Computing with polynomials modulo q and X<sup>256</sup>+1</h2>
+<div class="g21">
+<div>
+<p>Every value is a <b>polynomial with 256 coefficients</b>, each an integer modulo q:</p>
+<div class="eq">a = a₀ + a₁X + a₂X² + … + a₂₅₅X²⁵⁵<br>R<sub>q</sub> = ℤ<sub>q</sub>[X] / (X²⁵⁶ + 1)</div>
+<ul>
+<li><b>Adding</b> two polynomials: add coefficient by coefficient, mod q.</li>
+<li><b>Multiplying</b>: as at school, then replace X²⁵⁶ by −1. A term that "falls off the end" comes back at the start with its sign flipped.</li>
+<li><b>Vectors and matrices</b> of polynomials work like vectors and matrices of numbers: A·s is a sum of polynomial products.</li>
+</ul>
+</div>
+<div>
+<div class="card">
+<h3>Two moduli</h3>
+<table>
+<tr><td>ML-KEM</td><td class="n">q = 3,329</td><td>12 bits</td></tr>
+<tr><td>ML-DSA</td><td class="n">q = 8,380,417</td><td>23 bits</td></tr>
+</table>
+<h3 style="margin-top:18px">"Small" polynomials</h3>
+<p style="margin:0">Coefficients are written between −q/2 and q/2. A polynomial is <b>small</b> when all its coefficients are close to 0 (for example in [−2, 2]). Secrets and noise are small; public values look uniformly random.</p>
+<p class="small" style="margin-top:12px">Example of the wrap-around: X²⁵⁵ · X = X²⁵⁶ = −1.</p>
+</div>
+</div>
+</div>
+</section>
+
+<!-- 4 -->
+<section class="s both" data-n="4">
+<span class="stop"></span>
+<div class="tag">Toolbox 2</div>
+<h2>The hard problem: learning with errors</h2>
+<div class="g21">
+<div>
+<div class="mat">
+<span class="grid" style="grid-template-columns:repeat(3,34px)"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+<span>×</span>
+<span class="grid"><i class="sv"></i><i class="sv"></i><i class="sv"></i></span>
+<span>+</span>
+<span class="grid"><i class="e"></i><i class="e"></i><i class="e"></i></span>
+<span>=</span>
+<span class="grid"><i class="t"></i><i class="t"></i><i class="t"></i></span>
+</div>
+<div class="legend"><span style="--k:var(--green)">A: public, random</span><span style="--k:var(--amber)">s: secret, small</span><span style="--k:#c9ced6">e: noise, small</span><span style="--k:var(--ink)">t: public</span></div>
+<div class="eq" style="margin-top:18px">Given A and t = A·s + e, find s.</div>
+<ul>
+<li>Without e it is a linear system: Gaussian elimination solves it at once.</li>
+<li>With a small error added to every equation, no known algorithm, classical or quantum, solves it in practical time. This is <b>Module-LWE</b> (MLWE).</li>
+<li>So t can be published: it hides s.</li>
+</ul>
+</div>
+<div class="card">
+<h3>Why it is hard</h3>
+<p>Finding s amounts to finding a very short vector in a lattice of dimension several hundred. The best attacks (lattice reduction) take time exponential in that dimension.</p>
+<h3 style="margin-top:16px">A second problem for signatures</h3>
+<p style="margin:0"><b>Module-SIS</b>: find a short, non-zero z with A·z = 0. ML-DSA forgeries would need to solve it.</p>
+<p class="small" style="margin-top:12px">"Module": a k×k matrix of polynomials stands for a 256k × 256k integer matrix, so keys stay at a few KB.</p>
+</div>
+</div>
+</section>
+
+<!-- 5 -->
+<section class="s both" data-n="5">
+<span class="stop"></span>
+<div class="tag">Toolbox 3</div>
+<h2>Seeds and hash functions: short keys, long outputs</h2>
+<div class="g2">
+<div>
+<p>Both algorithms use the SHA-3 family (FIPS 202):</p>
+<table style="font-size:17px">
+<tr><th>Function</th><th>Used for</th></tr>
+<tr><td>SHAKE128</td><td>expand the matrix A from a 32-byte seed ρ</td></tr>
+<tr><td>SHAKE256</td><td>secrets, noise, masks, challenges; ML-DSA hashing</td></tr>
+<tr><td style="white-space:nowrap">SHA3-256/512</td><td>ML-KEM: hash the public key, derive keys</td></tr>
+</table>
+<p style="margin-top:14px">SHAKE is an <b>extendable-output function</b>: from a short seed it produces as many pseudo-random bytes as needed.</p>
+<div class="card" style="margin-top:14px"><h3>The NTT</h3><p style="margin:0">A fast way to multiply polynomials (an FFT modulo q): about 1,000 steps instead of 65,536. Speed only, same maths.</p></div>
+</div>
+<div>
+<div class="card">
+<h3>Why seeds matter</h3>
+<ul>
+<li>The matrix A (up to 56 KB) is <b>never transmitted</b>: the public key carries its 32-byte seed ρ.</li>
+<li>Secrets and noise are sampled from a secret seed, so a whole private key can be <b>regenerated from 32 or 64 bytes</b>.</li>
+<li>Small secrets come from random bits: ML-KEM uses a <b>centred binomial</b> sample (η bits minus η bits: a value in [−η, η]).</li>
+</ul>
+</div>
+</div>
+</div>
+</section>
+
+<!-- 6 -->
+<section class="s kem" data-n="6">
+<span class="stop"></span>
+<div class="tag">Part 1 · ML-KEM</div>
+<h2>A key-encapsulation mechanism in three operations</h2>
+<div class="lanes">
+<div class="lane"><b>Alice</b>
+<div class="op">KeyGen() → (ek, dk)<span>publishes ek, keeps dk secret</span></div>
+<div class="op" style="margin-top:96px">Decaps(dk, c) → K<span>recovers the same 32-byte key</span></div>
+</div>
+<div class="wire">
+<div class="msg r">ek (encapsulation key, public) →</div>
+<div class="msg l" style="margin-top:96px">← c (ciphertext)</div>
+</div>
+<div class="lane"><b>Bob</b>
+<div class="op" style="margin-top:78px">Encaps(ek) → (K, c)<span>random 32-byte key K and its ciphertext c</span></div>
+</div>
+</div>
+<div class="g3" style="margin-top:26px">
+<div class="card"><h3>ek</h3>public "encapsulation key", 800 to 1,568 bytes</div>
+<div class="card"><h3>dk</h3>private "decapsulation key", 1,632 to 3,168 bytes</div>
+<div class="card"><h3>K</h3>shared secret key, always 32 bytes, used with a symmetric cipher</div>
+</div>
+</section>
+
+<!-- 7 -->
+<section class="s kem" data-n="7">
+<span class="stop"></span>
+<h2>ML-KEM key generation</h2>
+<div class="g21">
+<div>
+<div class="steps" style="flex-direction:column;gap:2px;margin:0">
+<div class="row"><b>1</b><span>Draw two random 32-byte seeds d and z.</span></div>
+<div class="row"><b>2</b><span>(ρ, σ) = G(d ‖ k), with G = SHA3-512 and k the matrix size.</span></div>
+<div class="row"><b>3</b><span>A = ExpandA(ρ): a k×k matrix of uniform polynomials.</span></div>
+<div class="row"><b>4</b><span>s, e = CBD(σ): k small secret and k small noise polynomials.</span></div>
+<div class="row"><b>5</b><span><b style="display:inline;color:var(--blue)">t = A·s + e</b> (an MLWE sample).</span></div>
+<div class="row"><b>6</b><span>ek = (t, ρ); &nbsp;dk = (s, ek, H(ek), z).</span></div>
+</div>
+</div>
+<div>
+<h3>What the keys contain (ML-KEM-768)</h3>
+<div class="layout"><span style="flex:1152;background:var(--ink)">t · 1,152 B</span><span style="flex:110;background:var(--green)">ρ</span></div>
+<p class="small">ek = 1,184 bytes: public</p>
+<div class="layout"><span style="flex:1152;background:var(--amber);color:var(--ink)">s · 1,152</span><span style="flex:1184;background:#8d96a3">copy of ek · 1,184</span><span style="flex:110;background:var(--blue)">H</span><span style="flex:110;background:var(--red)">z</span></div>
+<p class="small">dk = 2,400 bytes: secret. H(ek) saves rehashing ek at every decapsulation; z serves implicit rejection.</p>
+<div class="card" style="margin-top:12px;font-size:19px">Keygen is deterministic in (d, z): the 64 seed bytes are enough to regenerate the whole key pair.</div>
+</div>
+</div>
+</section>
+
+<!-- 8 -->
+<section class="s kem" data-n="8">
+<span class="stop"></span>
+<h2>The core: encrypt 32 bytes inside the noise</h2>
+<div class="g2">
+<div>
+<p>An inner public-key encryption (K-PKE) carries a 256-bit message m, one bit per coefficient:</p>
+<div class="eq" style="font-size:22px">r, e₁, e₂ small (from a seed)<br>u = Aᵀ·r + e₁<br>v = tᵀ·r + e₂ + ⌈q/2⌋·m</div>
+<ul>
+<li>u looks like a fresh MLWE sample: it hides r.</li>
+<li>v adds the message <b>scaled to q/2</b>: bit 0 → 0, bit 1 → about 1,665.</li>
+<li>u and v are <b>compressed</b> (only the top 10–11 and 4–5 bits of each coefficient are kept): c = (u, v), 768 to 1,568 bytes.</li>
+</ul>
+</div>
+<div>
+<h3>Decryption with s</h3>
+<div class="eq" style="font-size:19px">v − sᵀ·u = ⌈q/2⌋·m + (eᵀr + e₂ − sᵀe₁)</div>
+<p>The bracket is a <b>small noise</b>. Each coefficient lands near 0 or near q/2; rounding gives the bit:</p>
+<div class="ring"><span style="flex:1;background:var(--green)">→ 0</span><span style="flex:2;background:var(--blue)">→ 1</span><span style="flex:1;background:var(--green)">→ 0</span></div>
+<div class="ringlab"><span>0</span><span>q/4</span><span>q/2</span><span>3q/4</span><span>q</span></div>
+<p class="small" style="margin-top:12px">Decryption fails only if the noise exceeds q/4: probability below 2⁻¹³⁸, smaller than any hardware error rate.</p>
+</div>
+</div>
+</section>
+
+<!-- 9 -->
+<section class="s kem" data-n="9">
+<span class="stop"></span>
+<h2>Why the algebra works out</h2>
+<div class="g21">
+<div>
+<p>Substitute t = A·s + e and u = Aᵀ·r + e₁:</p>
+<div class="eq" style="font-size:18px;line-height:1.6">v − sᵀu<br>= (A·s + e)ᵀ·r + e₂ + ⌈q/2⌋·m − sᵀ(Aᵀ·r + e₁)<br>= sᵀAᵀr + eᵀr + e₂ + ⌈q/2⌋·m − sᵀAᵀr − sᵀe₁<br>= ⌈q/2⌋·m + <span style="background:#fff4d6">eᵀr + e₂ − sᵀe₁</span></div>
+<p>The large terms s<sup>T</sup>A<sup>T</sup>r cancel exactly. What is left is the message plus products of <b>small</b> polynomials, which stay small.</p>
+</div>
+<div class="card">
+<h3>Who knows what</h3>
+<table>
+<tr><td>Bob</td><td>knows r, not s</td></tr>
+<tr><td>Alice</td><td>knows s, not r</td></tr>
+<tr><td>Attacker</td><td>sees A, t, u, v: must solve MLWE</td></tr>
+</table>
+<h3 style="margin-top:16px">The role of the noise</h3>
+<p style="margin:0">Without e, e₁, e₂ everything would be linear and easy to invert. The noise is what makes the scheme secure, and its small size is what keeps decryption correct.</p>
+</div>
+</div>
+</section>
+
+<!-- 10 -->
+<section class="s kem" data-n="10">
+<span class="stop"></span>
+<h2>Encapsulation and decapsulation: the Fujisaki–Okamoto check</h2>
+<div class="g2">
+<div class="card" style="border-top:6px solid var(--blue)">
+<h3>Encaps(ek), by Bob</h3>
+<ol class="ol">
+<li>Draw a random 32-byte m.</li>
+<li>(K, r) = G(m ‖ H(ek)): the key and the encryption randomness both derive from m.</li>
+<li>c = Encrypt(ek, m, r).</li>
+<li>Send c, keep K.</li>
+</ol>
+</div>
+<div class="card" style="border-top:6px solid var(--blue)">
+<h3>Decaps(dk, c), by Alice</h3>
+<ol class="ol">
+<li>m′ = Decrypt(s, c).</li>
+<li>(K′, r′) = G(m′ ‖ H(ek)).</li>
+<li><b>Re-encrypt:</b> c′ = Encrypt(ek, m′, r′).</li>
+<li>If c′ = c, return K′. Otherwise return K̄ = J(z ‖ c), a pseudo-random key (<b>implicit rejection</b>).</li>
+</ol>
+</div>
+</div>
+<div class="g2" style="margin-top:20px">
+<p>Because r is derived from m, Alice can rebuild exactly the ciphertext Bob must have sent. A modified or forged ciphertext never passes the comparison.</p>
+<p>Returning a random-looking key instead of an error tells an attacker nothing: the two sides simply end with different keys and the session fails later. This makes ML-KEM secure against <b>chosen-ciphertext attacks</b>.</p>
+</div>
+</section>
+
+<!-- 11 -->
+<section class="s kem" data-n="11">
+<span class="stop"></span>
+<h2>Three parameter sets</h2>
+<table>
+<tr><th></th><th class="n">ML-KEM-512</th><th class="n">ML-KEM-768</th><th class="n">ML-KEM-1024</th></tr>
+<tr><td>NIST security category (comparable to)</td><td class="n">1 (AES-128)</td><td class="n">3 (AES-192)</td><td class="n">5 (AES-256)</td></tr>
+<tr><td>Matrix size k × k</td><td class="n">2 × 2</td><td class="n">3 × 3</td><td class="n">4 × 4</td></tr>
+<tr><td>Secret and noise range η₁ / η₂</td><td class="n">3 / 2</td><td class="n">2 / 2</td><td class="n">2 / 2</td></tr>
+<tr><td>Compression of u / v (bits)</td><td class="n">10 / 4</td><td class="n">10 / 4</td><td class="n">11 / 5</td></tr>
+<tr><td>Encapsulation key ek</td><td class="n">800 B</td><td class="n">1,184 B</td><td class="n">1,568 B</td></tr>
+<tr><td>Decapsulation key dk</td><td class="n">1,632 B</td><td class="n">2,400 B</td><td class="n">3,168 B</td></tr>
+<tr><td>Ciphertext c</td><td class="n">768 B</td><td class="n">1,088 B</td><td class="n">1,568 B</td></tr>
+<tr><td>Shared key K</td><td class="n">32 B</td><td class="n">32 B</td><td class="n">32 B</td></tr>
+<tr class="hl"><td>Decryption-failure probability</td><td class="n">2⁻¹³⁹</td><td class="n">2⁻¹⁶⁵</td><td class="n">2⁻¹⁷⁵</td></tr>
+</table>
+<p class="note">Only k (and the noise and compression widths) change: the same code serves all three. ML-KEM-768 is the usual default, for example in the hybrid X25519MLKEM768 key exchange of TLS 1.3. For comparison, X25519 public keys are 32 bytes: post-quantum keys are much larger.</p>
+</section>
+
+<!-- 12 -->
+<section class="s kem" data-n="12">
+<span class="stop"></span>
+<h2>Managing ML-KEM keys</h2>
+<div class="g2">
+<div>
+<h3>Generation</h3>
+<ul>
+<li>d and z come from an <b>approved random bit generator</b> (a TRNG with a DRBG). Bad randomness means a guessable key.</li>
+<li>The 64-byte seed (d, z) may be stored instead of dk, and dk regenerated when needed.</li>
+</ul>
+<h3>Checks before use (FIPS 203)</h3>
+<ul>
+<li><b>ek check:</b> right length, and every coefficient of t below q (decoding then re-encoding gives the same bytes).</li>
+<li><b>dk check:</b> right length, and the stored H(ek) matches the stored ek.</li>
+</ul>
+</div>
+<div>
+<h3>Use</h3>
+<ul>
+<li><b>Ephemeral keys</b> (a new pair per session) give forward secrecy; static keys are possible too, since ML-KEM is CCA-secure.</li>
+<li>Feed K into a key-derivation function with the session context before using it as a cipher key.</li>
+<li><b>Hybrid</b> deployment (ML-KEM + X25519) keeps today's security if either one fails.</li>
+</ul>
+<h3>Protection</h3>
+<ul>
+<li>dk, d, z, m and K are secrets: keep them in protected memory, and wipe them after use.</li>
+<li>ek is public but must be <b>authentic</b> (certificate, signature or a trusted channel), or an attacker substitutes their own.</li>
+</ul>
+</div>
+</div>
+</section>
+
+<!-- 13 -->
+<section class="s dsa" data-n="13">
+<span class="stop"></span>
+<div class="tag">Part 2 · ML-DSA</div>
+<h2>A signature scheme in three operations</h2>
+<div class="lanes">
+<div class="lane"><b>Alice (signer)</b>
+<div class="op">KeyGen() → (pk, sk)<span>publishes pk, keeps sk secret</span></div>
+<div class="op" style="margin-top:22px">Sign(sk, M) → σ<span>a signature of message M</span></div>
+</div>
+<div class="wire">
+<div class="msg r dsa-c">pk (public key, once, authenticated) →</div>
+<div class="msg r dsa-c" style="margin-top:62px">M, σ →</div>
+</div>
+<div class="lane"><b>Anyone (verifier)</b>
+<div class="op" style="margin-top:96px">Verify(pk, M, σ) → yes / no<span>only Alice could produce σ, and M is unchanged</span></div>
+</div>
+</div>
+<div class="g3" style="margin-top:26px">
+<div class="card"><h3>pk</h3>public key, 1,312 to 2,592 bytes</div>
+<div class="card"><h3>sk</h3>private key, 2,560 to 4,896 bytes, or its 32-byte seed ξ</div>
+<div class="card"><h3>σ</h3>signature, 2,420 to 4,627 bytes</div>
+</div>
+</section>
+
+<!-- 14 -->
+<section class="s dsa" data-n="14">
+<span class="stop"></span>
+<h2>The idea: prove you know s without revealing it</h2>
+<p class="lead" style="max-width:1050px;font-size:22px">ML-DSA turns an identification protocol (Schnorr-style: commit, challenge, respond) into a signature by computing the challenge with a hash of the message: the <b>Fiat–Shamir</b> transform, here "with aborts".</p>
+<div class="flow" style="grid-template-columns:repeat(4,1fr)">
+<div><b>1 · Commit</b>pick a random mask y, send w = A·y<em>w hides y</em></div>
+<div><b>2 · Challenge</b>c = Hash(message, w): a sparse polynomial with τ coefficients ±1<em>nobody chooses c</em></div>
+<div><b>3 · Respond</b>z = y + c·s₁<em>y masks c·s₁</em></div>
+<div><b>4 · Check</b>A·z − c·t ≈ A·y = w, and z is small<em>only s₁'s owner can do this</em></div>
+</div>
+<div class="g2" style="margin-top:22px">
+<div class="eq" style="font-size:18px">A·z − c·t = A·y + c·A·s₁ − c·(A·s₁ + s₂)<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;= w − c·s₂ ≈ w</div>
+<p style="font-size:20px">The verifier recomputes w up to the small error c·s₂, so it compares only the <b>high bits</b> of w, which that error does not change. Forging z without s₁ would mean solving MSIS or MLWE.</p>
+</div>
+</section>
+
+<!-- 15 -->
+<section class="s dsa" data-n="15">
+<span class="stop"></span>
+<h2>ML-DSA key generation</h2>
+<div class="g21">
+<div>
+<div class="steps" style="flex-direction:column;gap:2px;margin:0">
+<div class="row"><b>1</b><span>Draw a random 32-byte seed ξ.</span></div>
+<div class="row"><b>2</b><span>(ρ, ρ′, K) = H(ξ ‖ k ‖ l): public seed, secret seed, signing key.</span></div>
+<div class="row"><b>3</b><span>A = ExpandA(ρ): a k×l matrix.</span></div>
+<div class="row"><b>4</b><span>s₁ (l polys), s₂ (k polys) = ExpandS(ρ′): coefficients in [−η, η].</span></div>
+<div class="row"><b>5</b><span><b style="display:inline;color:var(--red)">t = A·s₁ + s₂</b>, then split t = t₁·2¹³ + t₀.</span></div>
+<div class="row"><b>6</b><span>pk = (ρ, t₁); tr = H(pk); sk = (ρ, K, tr, s₁, s₂, t₀).</span></div>
+</div>
+<p class="note">Splitting t: only the high part t₁ goes in the public key, which halves its size. The verifier's error from the missing t₀ is fixed by the "hints" in the signature.</p>
+</div>
+<div>
+<h3>What the keys contain (ML-DSA-65)</h3>
+<div class="layout"><span style="flex:90;background:var(--green)">ρ</span><span style="flex:1920;background:var(--ink)">t₁ · 1,920 B</span></div>
+<p class="small">pk = 1,952 bytes: public</p>
+<div class="layout"><span style="flex:110;background:var(--green)">ρ</span><span style="flex:110;background:var(--red)">K</span><span style="flex:130;background:var(--blue)">tr</span><span style="flex:640;background:var(--amber);color:var(--ink)">s₁</span><span style="flex:768;background:#f0c040;color:var(--ink)">s₂</span><span style="flex:2496;background:#8d96a3">t₀ · 2,496 B</span></div>
+<p class="small">sk = 4,032 bytes: secret. tr = H(pk) binds every signature to this public key.</p>
+<div class="card" style="margin-top:12px;font-size:19px">Keygen is deterministic in ξ: 32 bytes are enough to regenerate the whole key pair.</div>
+</div>
+</div>
+</section>
+
+<!-- 16 -->
+<section class="s dsa" data-n="16">
+<span class="stop"></span>
+<h2>Signing, step by step</h2>
+<div class="g21">
+<div>
+<div class="row"><b>1</b><span>μ = H(tr ‖ M′): the message representative (64 bytes).</span></div>
+<div class="row"><b>2</b><span>ρ″ = H(K ‖ rnd ‖ μ): seed of the masks (rnd random, or zero for deterministic signing).</span></div>
+<div class="loop" style="margin-top:16px;padding:8px 16px">
+<div class="row"><b>3</b><span>y = ExpandMask(ρ″, κ): coefficients up to ±γ₁ (2¹⁷ or 2¹⁹).</span></div>
+<div class="row"><b>4</b><span>w = A·y; &nbsp;w₁ = HighBits(w).</span></div>
+<div class="row"><b>5</b><span>c̃ = H(μ ‖ w₁); &nbsp;c = SampleInBall(c̃): τ coefficients ±1.</span></div>
+<div class="row"><b>6</b><span>z = y + c·s₁.</span></div>
+<div class="row"><b>7</b><span>Checks: z small, low bits of w − c·s₂ small, c·t₀ small, few hints. <b>Any check fails → restart</b> with new y.</span></div>
+<div class="row"><b>8</b><span>h = hints (where adding c·t₀ changes the high bits).</span></div>
+</div>
+</div>
+<div>
+<div class="card">
+<h3>The signature</h3>
+<div class="eq" style="font-size:24px">σ = (c̃, z, h)</div>
+<div class="layout"><span style="flex:150;background:var(--blue)">c̃</span><span style="flex:3200;background:var(--red)">z · 3,200 B</span><span style="flex:160;background:var(--ink)">h</span></div>
+<p class="small">ML-DSA-65: 48 + 3,200 + 61 = 3,309 bytes</p>
+<h3 style="margin-top:14px">Some numbers</h3>
+<ul style="font-size:19px">
+<li>c has τ = 39, 49 or 60 non-zero coefficients out of 256.</li>
+<li>Expected attempts: 4.25, 5.1 and 3.85 for ML-DSA-44, -65, -87. Each attempt costs a matrix product.</li>
+</ul>
+</div>
+</div>
+</div>
+</section>
+
+<!-- 17 -->
+<section class="s dsa" data-n="17">
+<span class="stop"></span>
+<h2>Why signing aborts: z must not leak s₁</h2>
+<div class="g21">
+<div>
+<p>z = y + c·s₁. Each coefficient of c·s₁ is at most β = τ·η in size (78 to 196). y is uniform in [−γ₁, γ₁], so z is uniform but <b>shifted by the secret</b>:</p>
+<div class="dist">
+<div class="drow"><span class="dl">y</span><div class="dbar"><i style="left:10%;width:80%;background:#c9ced6"></i></div></div>
+<div class="drow"><span class="dl">z = y + c·s₁</span><div class="dbar"><i style="left:14%;width:80%;background:var(--red)"></i></div></div>
+<div class="drow"><span class="dl">accepted z</span><div class="dbar"><i style="left:14%;width:72%;background:var(--green)"></i></div></div>
+<div class="dscale"><span>−γ₁</span><span>−(γ₁ − β)</span><span>0</span><span>γ₁ − β</span><span>γ₁</span></div>
+</div>
+<p>Near the edges, the position of z tells where y + c·s₁ came from, which leaks s₁. <b>Keeping only ‖z‖ &lt; γ₁ − β</b> makes the released z uniform over a window that does not depend on s₁.</p>
+</div>
+<div class="card">
+<h3>The other checks</h3>
+<ul style="font-size:19px">
+<li><b>Low bits of w − c·s₂ below γ₂ − β:</b> the verifier's high bits will match the signer's (correctness), and s₂ does not leak.</li>
+<li><b>c·t₀ below γ₂</b> and <b>at most ω hints:</b> the hints can repair the verifier's error.</li>
+</ul>
+<h3 style="margin-top:14px">Consequences</h3>
+<ul style="font-size:19px">
+<li>Signing time varies with the number of attempts, which is public. The rejected values themselves are secret.</li>
+<li>Verification never loops: it always takes the same time.</li>
+</ul>
+</div>
+</div>
+</section>
+
+<!-- 18 -->
+<section class="s dsa" data-n="18">
+<span class="stop"></span>
+<h2>Verification</h2>
+<div class="g2">
+<div>
+<div class="row"><b>1</b><span>Decode σ = (c̃, z, h); reject if z is too large or h is malformed.</span></div>
+<div class="row"><b>2</b><span>μ = H(tr ‖ M′) with tr = H(pk).</span></div>
+<div class="row"><b>3</b><span>c = SampleInBall(c̃).</span></div>
+<div class="row"><b>4</b><span>w′ = A·z − c·t₁·2¹³.</span></div>
+<div class="row"><b>5</b><span>w₁′ = UseHint(h, w′): the high bits, corrected by the hints.</span></div>
+<div class="row"><b>6</b><span><b>Accept</b> if and only if H(μ ‖ w₁′) = c̃.</span></div>
+</div>
+<div>
+<h3>Why a valid signature passes</h3>
+<div class="eq" style="font-size:18px;line-height:1.6">A·z − c·t₁·2¹³<br>= A·y + c·A·s₁ − c·(A·s₁ + s₂ − t₀)<br>= <span style="background:#fff4d6">w − c·s₂</span> + c·t₀</div>
+<ul style="font-size:19px">
+<li>HighBits(w − c·s₂) = HighBits(w) = w₁, guaranteed by the signer's check.</li>
+<li>c·t₀ (from the missing t₀) can push a coefficient over a boundary: the hints h say where, and UseHint corrects it.</li>
+<li>So w₁′ = w₁, the hash matches, and c̃ is recovered.</li>
+</ul>
+<p class="note">A forger would need a small z with matching high bits for a challenge it does not control: an MSIS-type problem.</p>
+</div>
+</div>
+</section>
+
+<!-- 19 -->
+<section class="s dsa" data-n="19">
+<span class="stop"></span>
+<h2>What is signed: messages, contexts and randomness</h2>
+<div class="g2">
+<div>
+<h3>Three ways to present the message</h3>
+<table style="font-size:18px">
+<tr><th>Variant</th><th>M′ hashed into μ</th></tr>
+<tr><td>Pure ML-DSA</td><td>0 ‖ len(ctx) ‖ ctx ‖ M</td></tr>
+<tr><td>HashML-DSA</td><td>1 ‖ len(ctx) ‖ ctx ‖ OID ‖ PH(M)</td></tr>
+<tr><td>External μ</td><td>the caller computes μ itself</td></tr>
+</table>
+<ul style="margin-top:14px;font-size:19px">
+<li><b>Context</b> ctx (0 to 255 bytes) separates uses of the same key: a signature made for one context does not verify in another.</li>
+<li><b>HashML-DSA</b> signs a pre-computed hash PH(M) (SHA-256, SHA-512, SHAKE…), for large messages or a hash engine elsewhere. Pure ML-DSA is preferred when possible.</li>
+</ul>
+</div>
+<div>
+<h3>Deterministic or hedged</h3>
+<div class="card" style="font-size:19px">
+<p><b>Deterministic</b> (rnd = 32 zero bytes): the same message always gives the same signature. No randomness needed at signing time.</p>
+<p style="margin:0"><b>Hedged</b> (default, rnd random): every signature is different. This protects against fault and side-channel attacks that compare two signatures of the same message. The key stays safe even if rnd is weak, because K and μ still enter ρ″.</p>
+</div>
+<p class="note">μ binds the signature to the public key (through tr), so a signature cannot be moved to another key.</p>
+</div>
+</div>
+</section>
+
+<!-- 20 -->
+<section class="s dsa" data-n="20">
+<span class="stop"></span>
+<h2>Three parameter sets</h2>
+<table>
+<tr><th></th><th class="n">ML-DSA-44</th><th class="n">ML-DSA-65</th><th class="n">ML-DSA-87</th></tr>
+<tr><td>NIST security category</td><td class="n">2</td><td class="n">3</td><td class="n">5</td></tr>
+<tr><td>Matrix size k × l</td><td class="n">4 × 4</td><td class="n">6 × 5</td><td class="n">8 × 7</td></tr>
+<tr><td>Secret range η</td><td class="n">2</td><td class="n">4</td><td class="n">2</td></tr>
+<tr><td>Non-zero coefficients of c (τ)</td><td class="n">39</td><td class="n">49</td><td class="n">60</td></tr>
+<tr><td>Mask range γ₁</td><td class="n">2¹⁷</td><td class="n">2¹⁹</td><td class="n">2¹⁹</td></tr>
+<tr><td>Public key pk</td><td class="n">1,312 B</td><td class="n">1,952 B</td><td class="n">2,592 B</td></tr>
+<tr><td>Private key sk (or seed ξ)</td><td class="n">2,560 B (32 B)</td><td class="n">4,032 B (32 B)</td><td class="n">4,896 B (32 B)</td></tr>
+<tr><td>Signature σ</td><td class="n">2,420 B</td><td class="n">3,309 B</td><td class="n">4,627 B</td></tr>
+<tr class="hl"><td>Expected signing attempts</td><td class="n">4.25</td><td class="n">5.1</td><td class="n">3.85</td></tr>
+</table>
+<p class="note">For comparison, an Ed25519 signature is 64 bytes and its public key 32 bytes. ML-DSA verification is fast; signing is a few times slower because of the attempts.</p>
+</section>
+
+<!-- 21 -->
+<section class="s dsa" data-n="21">
+<span class="stop"></span>
+<h2>Managing ML-DSA keys</h2>
+<div class="g2">
+<div>
+<h3>Generation and storage</h3>
+<ul>
+<li>ξ comes from an approved random bit generator.</li>
+<li>Store either the 32-byte seed ξ (regenerate sk when signing) or the expanded sk. Both are secrets: protected memory, never exported in clear.</li>
+<li>Signing keys are usually <b>long-lived</b>. The public key is distributed in a certificate signed by an authority.</li>
+</ul>
+<h3>Checks</h3>
+<ul>
+<li>A loaded sk should be checked (lengths; s₁, s₂ within [−η, η]; ideally tr = H(pk)).</li>
+<li>After key generation, a sign-then-verify test catches a broken key pair.</li>
+</ul>
+</div>
+<div>
+<h3>Using the key safely</h3>
+<ul>
+<li>Prefer <b>hedged</b> signing; deterministic only when reproducible signatures are required.</li>
+<li>A fault during signing can leak s₁ from two signatures of one message. Devices that face physical attackers verify every signature before releasing it.</li>
+<li>Use contexts to separate applications that share a key.</li>
+<li>Wipe y, ρ″, s₁, s₂ and intermediate values after each signature.</li>
+</ul>
+<h3>Rotation and revocation</h3>
+<p style="margin:0">As with ECDSA: certificates expire, keys are revoked through the PKI, and a compromised key is replaced, not repaired.</p>
+</div>
+</div>
+</section>
+
+<!-- 22 -->
+<section class="s both" data-n="22">
+<span class="stop"></span>
+<h2>Side by side</h2>
+<table>
+<tr><th></th><th>ML-KEM</th><th>ML-DSA</th></tr>
+<tr><td>Purpose</td><td>agree on a 32-byte secret key</td><td>sign and verify messages</td></tr>
+<tr><td>Hard problem</td><td>Module-LWE</td><td>Module-LWE (key) and Module-SIS (forgery)</td></tr>
+<tr><td>Modulus q</td><td>3,329</td><td>8,380,417</td></tr>
+<tr><td>Key generation</td><td>t = A·s + e from seeds (d, z)</td><td>t = A·s₁ + s₂ from seed ξ; publish t₁</td></tr>
+<tr><td>Main operation</td><td>Encaps: encrypt random m, key = hash of m</td><td>Sign: commit A·y, hash challenge c, respond z = y + c·s₁</td></tr>
+<tr><td>Inverse operation</td><td>Decaps: decrypt, re-encrypt, compare</td><td>Verify: rebuild high bits of A·y, compare hashes</td></tr>
+<tr><td>Why it is correct</td><td>noise stays below q/4</td><td>c·s₂ does not change the high bits; hints repair c·t₀</td></tr>
+<tr><td>Randomness needed</td><td>keygen, encaps</td><td>keygen; signing if hedged</td></tr>
+<tr><td>Typical lifetime of keys</td><td>ephemeral, per session</td><td>long-term, in certificates</td></tr>
+<tr><td>Time</td><td>fixed</td><td>signing varies (attempts); verification fixed</td></tr>
+</table>
+</section>
+
+<!-- 23 -->
+<section class="s both" data-n="23">
+<span class="stop"></span>
+<h2>In this library, and where to go next</h2>
+<div class="g2">
+<div>
+<h3>The operations as C functions (<code>include/pqc.h</code>)</h3>
+<div class="eq" style="font-size:14px;line-height:1.55;padding:12px 14px">mlkem768_keypair_derand(ek, dk, d, z)<br>mlkem768_encaps_derand(ct, K, ek, ek_len, m)<br>mlkem768_decaps(K, ct, ct_len, dk, dk_len)<br>mlkem768_check_ek(ek, len) &nbsp;/&nbsp; _check_dk<br><br>mldsa65_keypair_internal(pk, sk, xi)<br>mldsa65_sign(sig, M, len, ctx, ctx_len, rnd, sk, sk_len)<br>mldsa65_verify(sig, len, M, len, ctx, ctx_len, pk, pk_len)</div>
+<p class="small">The randomness (d, z, m, ξ, rnd) is the caller's: from the device's TRNG. rnd = NULL signs deterministically. <code>testapp/testapp.c</code> shows every call.</p>
+</div>
+<div>
+<h3>Further reading</h3>
+<ul style="font-size:20px">
+<li>NIST FIPS 203 (ML-KEM) and FIPS 204 (ML-DSA): the normative algorithms.</li>
+<li><i>Low-memory ML-KEM / ML-DSA in C for embedded devices</i>: how this library implements them in a few KB of RAM.</li>
+<li><i>Post-quantum cryptography in a few KB of RAM</i>: the design and KPI slides.</li>
+<li>The countermeasures catalog: side-channel and fault attacks, and the secure build.</li>
+<li>CRYSTALS-Kyber and CRYSTALS-Dilithium specifications: the original design rationale.</li>
+</ul>
+</div>
+</div>
+</section>
+
+</body>
+</html>

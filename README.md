@@ -9,6 +9,8 @@ ML-KEM (FIPS 203) and ML-DSA (FIPS 204) for small embedded devices, in one C99 l
 | [`testvectors/`](testvectors/README.md) | One SQLite test-vector database per algorithm, rebuilt from pinned public sources |
 | `Low-memory ML-KEM in C for embedded devices.pdf` | ML-KEM design document |
 | `Low-memory ML-DSA in C for embedded devices.pdf` | ML-DSA design document |
+| `ML-KEM and ML-DSA - how they work - slides.pdf` | Introduction slides: the maths, key generation and management, encapsulation and decapsulation, signing and verification |
+| `Post-quantum cryptography in a few KB of RAM - slides.pdf` | Design and KPI slides: how the library fits in a few KB of RAM |
 | [`PLAYBOOK.md`](PLAYBOOK.md) | Every step from a standard to a tested library, reusable for another algorithm |
 | [`PLAN-MLDSA.md`](PLAN-MLDSA.md) | The plan that added ML-DSA |
 | `.github/workflows/ci.yml` | CI: Linux (gcc, clang), Windows (clang, MSVC), Cortex-M4 under QEMU |
