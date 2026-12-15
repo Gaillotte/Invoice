@@ -202,6 +202,28 @@ endif()
 add_library(pqc_test_hooks STATIC tests/hooks.c)
 pqc_target(pqc_test_hooks)
 
+# ---------------------------------------------------------------- TESTAPP
+# A small application on top of the library: a few embedded known-answer
+# vectors per algorithm, no database (testapp/README.md). One executable per
+# library variant; it provides its own platform hooks, as a product would.
+foreach(variant "testapp;pqc;recompute" "testapp_balanced;pqc_balanced;balanced"
+                "testapp_secure;pqc_secure;secure" "testapp_v2;pqc_v2;recompute-v2"
+                "testapp_v2_secure;pqc_v2_secure;secure-v2")
+  list(GET variant 0 exe)
+  list(GET variant 1 lib)
+  list(GET variant 2 name)
+  add_executable(${exe} testapp/testapp.c testapp/sha3_ref.c testapp/testapp_platform.c)
+  # Public headers only (from the library target): no internal include paths.
+  target_compile_options(${exe} PRIVATE ${PQC_CFLAGS})
+  if(WIN32)
+    target_compile_definitions(${exe} PRIVATE _CRT_SECURE_NO_WARNINGS)
+  endif()
+  target_compile_definitions(${exe} PRIVATE TESTAPP_VARIANT="${name}")
+  target_link_libraries(${exe} PRIVATE ${lib})
+  add_test(NAME ${exe} COMMAND ${exe})
+  set_tests_properties(${exe} PROPERTIES LABELS testapp TIMEOUT 300)
+endforeach()
+
 # ------------------------------------------------------------------ tests
 add_executable(unit_tests tests/unit_tests.c $<TARGET_OBJECTS:pqc_common> $<TARGET_OBJECTS:mlkem_arith>)
 pqc_target(unit_tests)

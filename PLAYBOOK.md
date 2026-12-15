@@ -802,3 +802,13 @@ After the first release, the RAM of signing was reduced further without touching
 - **Re-check every countermeasure the change touches.** Replacing the NTT products with coefficient-wise products silently dropped the shuffling of those products in the secure build; it was found while writing the catalog section and restored. Masked stores replaced a bitmap, so the constant-time check had to cover the new write pattern.
 - **Measure the price on the target, not only on the host.** On the host V2 signs 10 to 25% slower; on the Cortex-M4 the median ranges from +6% (ML-DSA-87) to +38% (ML-DSA-44). Report both and let the user choose.
 - **Order of work:** code under `#if` → host tests on gcc and clang → CMake targets and tests → firmware and QEMU → KPI and report scripts → budgets → design-document chapter, manuals, catalog, slides → CI.
+
+### 17.6 A quick-check application (TESTAPP)
+
+Besides the full vector runner, add a small application on top of the library that needs no database: a few official vectors per algorithm and interface, embedded in its source, plus negative tests (implicit rejection, invalid keys, modified signatures). Build it once per library variant and run it in CTest.
+
+- Embed only seeds, small inputs and short outputs; store keys, ciphertexts and signatures as SHA3-256 digests.
+- Check the digests with the application's own small SHA3, not the library's, so a library bug cannot confirm itself. Self-test that SHA3 first.
+- Generate the embedded header from the database with a script, commit the header, and keep the choice of vectors fixed in the script.
+- Use only the public header and provide the platform hooks as an application would: TESTAPP doubles as the integration example.
+- Prove it can fail: corrupt one expected digest and check that it reports the failure with exit code 1.

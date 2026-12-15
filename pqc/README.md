@@ -16,6 +16,7 @@ All 10,830 ML-KEM vectors and all 4,273 ML-DSA vectors in `../testvectors` pass 
 | [`docs/ci-manual.pdf`](docs/ci-manual.pdf) | How the GitHub Actions pipeline works, reading its results, reproducing and maintaining it |
 | [`docs/mldsa-design.pdf`](docs/mldsa-design.pdf) | How ML-DSA is implemented with the least RAM: data flows, rejection loop, memory budget, measured figures |
 | [`docs/survey/mldsa-survey.html`](docs/survey/mldsa-survey.html) | ML-DSA state of play: standard, implementations, low-memory techniques, vectors, attacks, sources |
+| [`testapp/README.md`](testapp/README.md) | TESTAPP: a small application that checks both algorithms with a few embedded vectors, without the database |
 | [`docs/countermeasures-catalog.pdf`](docs/countermeasures-catalog.pdf) | Recognised countermeasures for high-security embedded code against a high-potential attacker; which ones the secure build implements and how they are verified |
 
 The PDFs are generated from the Markdown files next to them with `python tools/make_docs.py` (needs `pip install reportlab`).
@@ -149,6 +150,7 @@ This builds the test firmware in `target/` (both algorithms in one image) with a
 | Test (`ctest`) | What it does | Windows | Linux |
 | --- | --- | :---: | :---: |
 | `unit_tests` | Hash known answers, exhaustive compression, NTT | yes | yes |
+| `testapp`, `testapp_balanced`, `testapp_secure`, `testapp_v2`, `testapp_v2_secure` | TESTAPP: 6 ML-KEM and 12 ML-DSA embedded vectors with negative tests, one run per library variant, no database (`make testapp`) | yes | yes |
 | `vectors_recompute`, `vectors_balanced` | All 10,830 database vectors, in each memory mode | yes | yes |
 | `kpi_budgets` | Measures stack and timing, builds for Cortex-M4, checks `kpi_budgets.json` | yes | yes |
 | `ct_check`, `ct_sanity` | Valgrind constant-time check and its negative control | — (no Valgrind; runs in CI, or in WSL2) | yes |
@@ -199,6 +201,8 @@ For ML-DSA, compile `src/mldsa/mldsa.c` once per set with `-DMLDSA_PS=44|65|87`,
 | `tests/hooks.c` | Test versions of the platform functions (predictable random source: never use in a product) |
 | `tests/platform.c`, `tests/platform.h` | Clock, tick counter and stack meter for Windows and POSIX (test programs only) |
 | `tools/make_report.py` | Assembles `report/REPORT.md` |
+| `testapp/testapp.c`, `testapp_vectors.h`, `sha3_ref.c`, `testapp_platform.c` | TESTAPP, its embedded vectors, its own SHA3 and its platform hooks |
+| `tools/make_testapp_vectors.py` | Extracts the TESTAPP vectors from the databases into `testapp/testapp_vectors.h` |
 | `tools/unpack_db.py` | Unpacks the `.xz` database |
 | `tools/setup-windows.ps1` | Installs the Windows tools with winget |
 | `CMakeLists.txt`, `CMakePresets.json` | The build, for every platform |

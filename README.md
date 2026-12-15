@@ -5,6 +5,7 @@ ML-KEM (FIPS 203) and ML-DSA (FIPS 204) for small embedded devices, in one C99 l
 | Where | What |
 | --- | --- |
 | [`pqc/`](pqc/README.md) | The library, its tests, reports, Cortex-M4 firmware and manuals |
+| [`pqc/testapp/`](pqc/testapp/README.md) | TESTAPP: a quick check of both algorithms with a few embedded vectors, no database |
 | [`testvectors/`](testvectors/README.md) | One SQLite test-vector database per algorithm, rebuilt from pinned public sources |
 | `Low-memory ML-KEM in C for embedded devices.pdf` | ML-KEM design document |
 | `Low-memory ML-DSA in C for embedded devices.pdf` | ML-DSA design document |
@@ -12,4 +13,4 @@ ML-KEM (FIPS 203) and ML-DSA (FIPS 204) for small embedded devices, in one C99 l
 | [`PLAN-MLDSA.md`](PLAN-MLDSA.md) | The plan that added ML-DSA |
 | `.github/workflows/ci.yml` | CI: Linux (gcc, clang), Windows (clang, MSVC), Cortex-M4 under QEMU |
 
-Quick start on Linux: `cd pqc && make test`. On Windows: see `pqc/docs/install-guide.pdf`.
+Quick start on Linux: `cd pqc && make test` (everything) or `make testapp` (TESTAPP only, seconds). On Windows: see `pqc/docs/install-guide.pdf`.

@@ -3,6 +3,7 @@
 #   make            configure and build (preset linux-gcc)
 #   make test       unit tests, every database vector, KPI budgets, constant-time check
 #   make ctcheck    constant-time check only (Valgrind)
+#   make testapp    TESTAPP only: a few embedded vectors, every library variant (seconds)
 #   make kpi        writes report/KPI.md and report/kpi.json
 #   make report     everything, writes report/REPORT.md and report/KPI.md
 #   make qemu       Cortex-M4 firmware: every vector under QEMU (preset m4-qemu)
@@ -20,6 +21,9 @@ test: all
 ctcheck: all
 	ctest --preset $(PRESET) -L ct
 
+testapp: all
+	ctest --preset $(PRESET) -L testapp
+
 qemu:
 	cmake --preset m4-qemu
 	cmake --build --preset m4-qemu
@@ -35,4 +39,4 @@ report: all $(if $(HAVE_QEMU),qemu)
 clean:
 	cmake --build --preset $(PRESET) --target clean
 
-.PHONY: all test ctcheck qemu kpi report clean
+.PHONY: all test ctcheck testapp qemu kpi report clean

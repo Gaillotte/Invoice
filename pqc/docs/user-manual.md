@@ -242,6 +242,7 @@ On Linux, the Makefile offers the same as short commands: `make`, `make test`, `
 | `ct_check_secure` | `ct` | Valgrind constant-time check of the secure build (Linux) | 1 s |
 | `qemu_secure`, `qemu_secure_uart` | `qemu` | The secure build on the emulated Cortex-M4 (`m4-qemu` preset) | 3-45 s |
 | ML-DSA tests | `mldsa` | See section 10.6 | |
+| `testapp`, `testapp_balanced`, `testapp_secure`, `testapp_v2`, `testapp_v2_secure` | `testapp` | TESTAPP (section 4.5): a few embedded vectors per algorithm, one run per library variant, no database | < 1 s |
 
 ## 4.2 Choosing tests
 
@@ -279,6 +280,25 @@ Each vector is checked according to its operation:
 | `decaps` | `ss` matches, including implicit rejection for wrong ciphertexts; malformed lengths or bad `dk` hashes return an error |
 | `ek_check`, `dk_check` | The check accepts valid keys and rejects invalid ones |
 | `full` | The chain keygen, encaps, decaps (and an implicit-rejection decaps) matches at every step |
+
+## 4.5 TESTAPP: a quick check without the database
+
+`testapp/` is a small application on top of the library. It runs 6 ML-KEM and 12 ML-DSA official vectors embedded in its source (two KAT chains per ML-KEM set; four per ML-DSA set, one per interface: pure deterministic, pure hedged, HashML-DSA, internal), plus negative tests: implicit rejection of a modified ciphertext, an ek with a coefficient ≥ q, a modified signature, a modified context, a context over 255 bytes. That is 185 checks in under a second, with no database, SQLite or Python.
+
+```sh
+ctest --preset linux-gcc -L testapp       # every library variant (or: make testapp)
+build/linux-gcc/testapp_secure --verbose  # one variant, one line per check
+```
+
+| Executable | Library | ML-KEM | ML-DSA |
+| --- | --- | --- | --- |
+| `testapp` | `pqc` | recompute | V1 recompute |
+| `testapp_balanced` | `pqc_balanced` | balanced | V1 balanced |
+| `testapp_secure` | `pqc_secure` | secure | V1 secure |
+| `testapp_v2` | `pqc_v2` | recompute | V2 recompute |
+| `testapp_v2_secure` | `pqc_v2_secure` | secure | V2 secure |
+
+TESTAPP uses only `include/pqc.h` and provides its own platform hooks, as an application does, and checks large outputs against SHA3-256 digests with its own SHA3, not the library's. Use it as a smoke test after a build or a port, and as a template for your own application; the full vector runs remain the reference. `testapp/README.md` describes the vectors and how to pick others (`tools/make_testapp_vectors.py`).
 
 # 5. Reports
 
