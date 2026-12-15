@@ -10,3 +10,7 @@
 - **License:** public domain (see the header of `sqlite3.c`).
 
 Only the test programs link SQLite; the ML-KEM library does not. To use the system SQLite instead, configure with `-DPQC_SYSTEM_SQLITE=ON`.
+
+## Security scanning
+
+This directory is third-party code, kept byte-for-byte identical to upstream (check it against the SHA-256 values above), and is excluded from the repository's secret and static-analysis scans: `.gitleaks.toml` and `.semgrepignore` at the repository root. The scanner's hits here are identifier names and comments in upstream code (for example `#define sqlite3_soft_heap_limit64 sqlite3_api->soft_heap_limit64`), not secrets or command calls; see `SECURITY-SCAN.md`. To update SQLite, replace both files from an official release and update the version and hashes above.

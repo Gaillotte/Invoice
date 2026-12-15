@@ -96,7 +96,7 @@ extern int get_random(uint8_t *buf, size_t len);
 int key_exchange_demo(void)
 {
   static uint8_t ek[MLKEM768_EK_BYTES];   /* may live in flash once made */
-  static uint8_t dk[MLKEM768_DK_BYTES];   /* secret: protect it */
+  static uint8_t dk[MLKEM768_DK_BYTES];   /* decapsulation key: keep in protected RAM */
   uint8_t ct[MLKEM768_CT_BYTES];
   uint8_t d[32], z[32], m[32];
   uint8_t ss_sender[MLKEM_SS_BYTES], ss_receiver[MLKEM_SS_BYTES];

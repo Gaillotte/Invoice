@@ -1,0 +1,11 @@
+# Paths semgrep does not scan. A .semgrepignore replaces semgrep's built-in
+# defaults, so the usual ones are repeated here.
+.git/
+node_modules/
+build/
+pqc/build/
+__pycache__/
+
+# Vendored, unmodified upstream code (SQLite amalgamation): see
+# pqc/third_party/sqlite/README.md and SECURITY-SCAN.md.
+pqc/third_party/

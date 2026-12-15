@@ -13,6 +13,7 @@ ML-KEM (FIPS 203) and ML-DSA (FIPS 204) for small embedded devices, in one C99 l
 | `Post-quantum cryptography in a few KB of RAM - slides.pdf` | Design and KPI slides: how the library fits in a few KB of RAM |
 | [`PLAYBOOK.md`](PLAYBOOK.md) | Every step from a standard to a tested library, reusable for another algorithm |
 | [`PLAN-MLDSA.md`](PLAN-MLDSA.md) | The plan that added ML-DSA |
+| [`SECURITY-SCAN.md`](SECURITY-SCAN.md) | Security scan findings and how each was resolved |
 | `.github/workflows/ci.yml` | CI: Linux (gcc, clang), Windows (clang, MSVC), Cortex-M4 under QEMU |
 
 Quick start on Linux: `cd pqc && make test` (everything) or `make testapp` (TESTAPP only, seconds). On Windows: see `pqc/docs/install-guide.pdf`.

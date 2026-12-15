@@ -1,0 +1,14 @@
+# gitleaks configuration for this repository.
+# The default rules stay on; only third-party code we do not maintain is
+# excluded. See SECURITY-SCAN.md for the findings this resolves.
+
+title = "Invoice / pqc gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Vendored, unmodified upstream sources (SQLite amalgamation): no project secrets, identifiers only"
+paths = [
+  '''(^|/)pqc/third_party/''',
+]

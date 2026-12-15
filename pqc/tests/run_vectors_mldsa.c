@@ -236,9 +236,18 @@ static void accumulated(const dsa_api_t *a, long iters, uint8_t out[32])
   pqc_keccak_squeeze(&acc, out, 32);
 }
 
-static void hex(char *dst, const uint8_t *b, size_t n)
+/* Bounded hex encoder: writes 2*n digits and a NUL, or an empty string if
+ * dst (dstlen bytes) is too small. No sprintf (CWE-120). */
+static void hex(char *dst, size_t dstlen, const uint8_t *b, size_t n)
 {
-  for (size_t i = 0; i < n; i++) sprintf(dst + 2 * i, "%02x", b[i]);
+  static const char digits[] = "0123456789abcdef";
+  if (dstlen == 0) return;
+  if (n > (dstlen - 1) / 2) { dst[0] = '\0'; return; }
+  for (size_t i = 0; i < n; i++) {
+    dst[2 * i] = digits[b[i] >> 4];
+    dst[2 * i + 1] = digits[b[i] & 15];
+  }
+  dst[2 * n] = '\0';
 }
 
 /* ------------------------------------------------------------------- main */
@@ -339,7 +348,7 @@ int main(int argc, char **argv)
       double ta = plat_now_s();
       accumulated(a, acc_iters, res);
       ta = plat_now_s() - ta;
-      hex(got, res, 32);
+      hex(got, sizeof got, res, 32);
       int ok = want[0] && !strcmp(want, got);
       acc_run++;
       acc_fail += !ok;

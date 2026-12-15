@@ -235,6 +235,25 @@ def cpu_name():
     return platform.processor() or platform.machine()
 
 
+def bench_exe(man, key, mode, allowed):
+    """Path of a benchmark program named in the CMake manifest, checked before
+    it is run: a known mode, and a regular executable file inside the build
+    directory (no path taken from elsewhere, no shell)."""
+    if mode not in allowed:
+        raise SystemExit("kpi_report: unknown mode %r" % mode)
+    bdir = os.path.realpath(man["build_dir"])
+    exe = os.path.realpath(man[key][mode])
+    try:
+        inside = os.path.commonpath([bdir, exe]) == bdir
+    except ValueError:  # different drives on Windows
+        inside = False
+    if not inside:
+        raise SystemExit("kpi_report: %s is outside the build directory %s" % (exe, bdir))
+    if not (os.path.isfile(exe) and os.access(exe, os.X_OK)):
+        raise SystemExit("kpi_report: %s is not an executable file" % exe)
+    return exe
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--manifest", required=True, help="kpi_inputs.json written by CMake")
@@ -247,15 +266,17 @@ def main():
     ap.add_argument("--qemu-dir", help="build folder of the m4-qemu preset, for the measured "
                     "Cortex-M4 figures (default: build/m4-qemu next to this build)")
     a = ap.parse_args()
-    man = json.load(open(a.manifest))
+    with open(a.manifest) as f:
+        man = json.load(f)
     bdir = man["build_dir"]
 
     bench, meta = {}, {}
     for mode in MODES:
         path = os.path.join(bdir, "kpi_%s.json" % mode)
         if not (a.reuse_bench and os.path.exists(path)):
-            subprocess.run([man["bench"][mode], "--iterations", str(a.iterations), "--out", path],
-                           check=True)
+            exe = bench_exe(man, "bench", mode, MODES)
+            subprocess.run([exe, "--iterations", str(a.iterations), "--out", path],
+                           shell=False, check=True)
         doc = json.load(open(path))
         meta[doc["mode"]] = doc
         for r in doc["results"]:
@@ -264,8 +285,9 @@ def main():
     for mode in DMODES:
         path = os.path.join(bdir, "kpi_mldsa_%s.json" % mode)
         if not (a.reuse_bench and os.path.exists(path)):
-            subprocess.run([man["bench_mldsa"][mode], "--iterations",
-                            str(max(20, a.iterations // 10)), "--out", path], check=True)
+            exe = bench_exe(man, "bench_mldsa", mode, DMODES)
+            subprocess.run([exe, "--iterations", str(max(20, a.iterations // 10)),
+                            "--out", path], shell=False, check=True)
         doc = json.load(open(path))
         dmeta[doc["mode"]] = doc
         for r in doc["results"]:

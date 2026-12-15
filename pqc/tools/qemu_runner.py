@@ -23,7 +23,9 @@ import concurrent.futures
 import hashlib
 import json
 import os
+import pathlib
 import re
+import shutil
 import socket
 import sqlite3
 import statistics
@@ -286,6 +288,24 @@ def free_port():
     return port
 
 
+def check_inputs(a):
+    """Resolve and check the programs and files named on the command line
+    before anything is started: QEMU must be an executable found on PATH or
+    given as a path, the firmware and the database regular files. Commands
+    are then always run as argument lists, without a shell."""
+    if not os.path.isfile(a.db):
+        raise SystemExit("qemu_runner: database not found: %s" % a.db)
+    if a.serial:
+        return
+    qemu = shutil.which(a.qemu)
+    if qemu is None:
+        raise SystemExit("qemu_runner: QEMU not found or not executable: %s" % a.qemu)
+    a.qemu = os.path.realpath(qemu)
+    if not os.path.isfile(a.elf):
+        raise SystemExit("qemu_runner: firmware ELF not found: %s" % a.elf)
+    a.elf = os.path.realpath(a.elf)
+
+
 def qemu_base(a):
     cmd = [a.qemu, "-M", a.machine, "-display", "none", "-monitor", "none",
            "-semihosting-config", "enable=on,target=native"]
@@ -309,7 +329,8 @@ def run_batch(a, reqs, workdir, index):
                           "-device", "loader,file=%s,addr=0x%x,force-raw=on"
                           % (blob.replace("\\", "/"), BATCH_ADDR),
                           "-kernel", a.elf]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=a.timeout * len(reqs) + 60)
+    r = subprocess.run(cmd, shell=False, capture_output=True, text=True,
+                       timeout=a.timeout * len(reqs) + 60)
     data = open(resp, "rb").read() if os.path.exists(resp) else b""
     pos = 0
     out = []
@@ -342,7 +363,8 @@ class Interactive:
             port = free_port()
             cmd = qemu_base(a) + ["-serial", "tcp:127.0.0.1:%d,server=on,wait=on" % port,
                                   "-kernel", a.elf]
-            self.qemu = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.qemu = subprocess.Popen(cmd, shell=False, stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL)
             deadline = time.time() + 20
             while True:
                 try:
@@ -452,16 +474,20 @@ def main():
     a = ap.parse_args()
     t_start = time.time()
 
-    con = sqlite3.connect(a.db)
+    check_inputs(a)
+    # Read-only: the runner never changes the vector database.
+    con = sqlite3.connect(pathlib.Path(os.path.abspath(a.db)).as_uri() + "?mode=ro", uri=True)
     if a.alg == "mldsa":
         global PS, OP_NAMES, plan
         PS, OP_NAMES, plan = DPS, DSA_OP_NAMES, plan_mldsa
         blobs = ["xi", "pk", "sk", "msg", "ctx", "rnd", "mu", "oid", "ph", "sig"]
+        # A complete literal query (no SQL assembled at run time): its last
+        # columns are the blobs, in the order of the list above.
         rows = con.execute(
             "SELECT v.id, s.name, v.parameter_set, v.operation, coalesce(v.key_format,''),"
             " v.expected_result, coalesce(v.src_group,''), coalesce(v.src_test,''),"
-            " coalesce(v.reason,''), coalesce(v.interface,''), coalesce(v.deterministic,1), "
-            + ", ".join("v." + x for x in blobs) +
+            " coalesce(v.reason,''), coalesce(v.interface,''), coalesce(v.deterministic,1),"
+            " v.xi, v.pk, v.sk, v.msg, v.ctx, v.rnd, v.mu, v.oid, v.ph, v.sig"
             " FROM vectors v JOIN sources s ON s.id = v.source_id ORDER BY v.id").fetchall()
         keys = ["id", "source", "ps", "op", "kf", "expected", "group", "test", "reason",
                 "iface", "det"] + blobs
