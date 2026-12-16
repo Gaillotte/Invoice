@@ -2,3 +2,4 @@ build/
 .gradle/
 .jcsdk/
 tools/
+__pycache__/
