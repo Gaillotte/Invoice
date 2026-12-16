@@ -267,11 +267,13 @@ The practical path is to build level B, run TVLA and a single-trace profiling at
 
 **Levels by release.** V1 sits below level A: it has the constant-time kernels but no authenticated registration, K confinement or fault checks. V2 implements levels A and B together. V2.1 adds level C only if the in-house evaluation (phase P11) or the lab breaks level B.
 
-| Release | Hardening level | Transient RAM, Balanced | Encaps time | Code |
+| Release | Hardening level | Transient RAM, Balanced | Encaps time | Code: estimate, measured CAP |
 | --- | --- | --- | --- | --- |
-| V1 functional | Below A | 3,656 B | 0.7–2.7 s | 11–18 KB |
-| V2 secured | A + B | 4.0–4.2 KB | 0.9–3.5 s | 14–23 KB |
-| V2.1 option | A + B + C | 5.5–6.2 KB | 2–8 s | 17–28 KB |
+| V1 functional | Below A | 3,656 B | 0.7–2.7 s | 11–18 KB; 6,805 B measured |
+| V2 secured | A + B | 4.0–4.2 KB | 0.9–3.5 s | 14–23 KB; 8,376 B measured |
+| V2.1 option | A + B + C | 5.5–6.2 KB | 2–8 s | 17–28 KB; not built |
+
+The measured figures are the loaded code of the built CAP files (Oracle SDK 3.2 converter, target 3.0.5, both verified). V2’s countermeasures cost 1,571 B, or 23 % more code than V1. V1 holds none of the V2 code: a build check fails if any V1 class refers to the V2-only countermeasure class. RAM and time are still design estimates.
 
 ## Code review checklist
 

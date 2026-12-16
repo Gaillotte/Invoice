@@ -6,6 +6,8 @@ Dec 16, 2026 · @Yannick COURQUIN
 
 The card performs only **ML-KEM-768 encapsulation** (FIPS 203 Encaps) toward one fixed peer public key, which is registered once at personalisation. KeyGen and Decaps run on the peer side, for example a server or HSM. A portable Java Card library for this is feasible, and it is smaller and faster than a full KEM implementation. It needs **about 1.7 to 4.5 KB of transient RAM**, **about 5.8 KB of NVM for the peer key** and **about 11 to 18 KB of code**. Expect **Encaps in about 0.7 to 2.7 s**, because the peer key and its expanded matrix Â are computed once and stored.
 
+Both builds are now implemented, and their CAP files measure well under the code estimate: **6.8 KB of loaded code for V1 and 8.4 KB for V2** (Oracle SDK 3.2 converter, target 3.0.5, both verified).
+
 Key decisions:
 
 - **No private key on the card.** The card never stores dk and never runs Decaps, so the FO re-encryption, implicit rejection and long-term key protection all go away. The assets to protect are the per-session secrets m, r and K, and the authenticity of the peer key.
@@ -44,6 +46,8 @@ The table gives **V1** figures. V2 adds 350 to 500 B of RAM, 3 to 5 KB of code a
 | APDUs per Encaps (short APDUs) | 1 command + 4 GET RESPONSE | same | same | – |
 | APDUs per Encaps (extended length) | 1 | 1 | 1 | – |
 
+**Measured code size.** The built V1 CAP loads 6,805 B of code and the V2 CAP 8,376 B. Code plus peer key comes to about 12.6 KB for V1 and 14.2 KB for V2, well inside the 20 KB code and 32 KB total targets. The breakdown is in the code-size section.
+
 For comparison, a straight port of the reference C code would need about 15 KB of RAM. The memory-saving techniques section explains how the design gets this down to 3.7 KB.
 
 ## Two releases: V1 functional, V2 secured
@@ -75,6 +79,7 @@ The library ships in two versions from one code base. **V1** proves the algorith
 | Minimum card RAM, Balanced | 4 KB | 5 KB | 8 KB |
 | Peer-key data in NVM | 5,840 B | about 5,920 B (row checksums, state, attack counter) | about 5,920 B |
 | Code (CAP) | 11–18 KB | 14–23 KB | 17–28 KB |
+| Code (CAP), measured | 6,805 B | 8,376 B | not built |
 | Total NVM | about 25 KB | about 29 KB | about 34 KB |
 | Encaps, software Keccak | 0.7–2.7 s | 0.9–3.5 s | 2–8 s |
 | Encaps, vendor SHAKE | 0.4–1.5 s | 0.5–2.0 s | 1.2–4.5 s |
@@ -279,7 +284,7 @@ The card encapsulates to a single fixed peer key, so the design keeps one mode: 
 
 The card must offer at least **2 KB of transient RAM to the applet for Low-RAM, 4 KB for Balanced and 5 KB for Fast**. That covers the workspace plus about 300 B of headroom for the VM stack. It must also have **at least 26 KB of free NVM** for the code and the fixed peer key, with **32 KB recommended** so there is room for a debug build.
 
-The figures below are for V1. For V2, plan **5 KB of transient RAM** (Balanced, level B), **about 80 B more peer-key data** for checksums, life-cycle state and the attack counter, and **14 to 23 KB of code**, about 29 KB of NVM in total.
+The figures below are for V1. For V2, plan **5 KB of transient RAM** (Balanced, level B), **about 80 B more peer-key data** for checksums, life-cycle state and the attack counter, and **14 to 23 KB of code**, about 29 KB of NVM in total. The built V2 CAP measures 8,376 B of loaded code.
 
 **Transient RAM by workspace region (bytes, during Encaps).**
 
@@ -324,6 +329,19 @@ If NVM is tight, store Â packed (3,456 B, total 4,688 B) at a cost of about 50 
 | Debug and test APDUs (test build only) | +3 to 5 KB |
 
 **Total NVM to plan for:** code (up to 18 KB), the peer key (5.8 KB) and about 1 KB of instance overhead come to about 25 KB, or about 30 KB for a debug build.
+
+**Measured code size.** The implementation in the repository builds both CAP files with the Oracle SDK 3.2 converter (target 3.0.5, 32-bit int support), and both pass the off-card verifier. The loaded code is well below the low end of the estimate above (11 KB for V1).
+
+| CAP component, as loaded | V1 | V2 | V2 − V1 |
+| --- | --- | --- | --- |
+| Method (bytecode) | 5,054 B | 6,401 B | +1,347 B |
+| Constant pool | 497 B | 561 B | +64 B |
+| Reference locations | 485 B | 635 B | +150 B |
+| Static fields (NTT and Keccak tables) | 545 B | 545 B | 0 |
+| Header, directory, import, applet, class | 224 B | 234 B | +10 B |
+| **Loaded code** | **6,805 B** | **8,376 B** | **+1,571 B (+23 %)** |
+
+The Descriptor component and the class files stay off the card, so the .cap files themselves are larger (39.7 KB and 47.1 KB). V1 contains no V2 code: every V2 helper lives in a class that only the V2 build implements, and a build check fails if any V1 class refers to it. The peer key adds 5,824 B for V1 and 5,872 B for V2 (with 48 B of matrix checksums).
 
 ## Expected performance
 
