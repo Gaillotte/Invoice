@@ -23,7 +23,7 @@ The optimised V1 runs an ML-KEM-768 Encaps in an estimated **2.25 s at 1 M simpl
   - the inverse NTT reduces lazily.
 
   Keccak alone saved 2.8 M units.
-- **Trade-off.** The code doubles, from 6.8 KB to 13.3 KB, still inside the design estimate of 11 to 18 KB. V2 gains 2.4 times and now costs 23 % more than V1.
+- **Trade-off.** The code nearly doubles, from 6.8 KB to 12.7 KB, still inside the design estimate of 11 to 18 KB. V2 gains 2.8 times and, after a second round of its own, costs 8.5 % more than V1.
 - **What is assumed.** The bytecode counts are measured in jCardSim. The speed and the per-bytecode weights are assumed, so the seconds are estimates until the Phase 0 micro-benchmark runs on the target card.
 
 ## How V1 was profiled
@@ -88,7 +88,7 @@ Method calls are the single largest overhead in the original V1: invokes and ret
 
 | Bytecode class | Executed, before | Units, before | Executed, after | Units, after |
 | --- | --- | --- | --- | --- |
-| Local variable and `short` operations | 1,688,041 | 1,688,041 | 1,184,772 | 1,184,772 |
+| Local variable and `short` operations | 1,688,041 | 1,688,041 | 1,184,836 | 1,184,836 |
 | `int` operations | 1,089,664 | 2,179,328 | 222,592 | 445,184 |
 | Multiply, divide | 77,406 | 232,218 | 44,274 | 132,823 |
 | Array load or store | 223,904 | 671,713 | 133,650 | 400,950 |
@@ -96,7 +96,7 @@ Method calls are the single largest overhead in the original V1: invokes and ret
 | Branches | 69,663 | 69,663 | 31,274 | 31,274 |
 | Invoke | 112,416 | 1,124,159 | 1,431 | 14,309 |
 | Return | 110,099 | 330,297 | 1,418 | 4,254 |
-| **Total** | **3,553,052** | **6,659,136** | **1,635,717** | **2,246,176** |
+| **Total** | **3,553,052** | **6,659,136** | **1,635,781** | **2,246,240** |
 
 - **The converter already removes 12 % of the bytecodes.** The class files execute 4,033,022 bytecodes per Encaps and the CAP 3,553,052, because the converter turns `iadd` + `i2s` into `sadd`, a short `i++` into `sinc`, and so on. The time estimate therefore uses the CAP’s bytecodes, not the class files’.
 - **A call adds about half again to the work it wraps.** A call to `Keccak.lo` costs about 47 units: 10 for the invoke, 2 for its argument, 3 for the return and 32 for the work, which only reads two shorts and joins them. Helpers called per coefficient or per lane cannot pay for themselves on a card.
@@ -142,27 +142,46 @@ Options considered but not taken:
 
 ## Results after the improvements
 
-V1 runs 3.0 times faster with the same transient RAM: an estimated 2.25 s per Encaps at 1 M simple bytecodes per second, against 6.67 s before. The price is code size, which doubles to 13.3 KB, mostly the unrolled Keccak round. V2 gains 2.4 times from the changes it shares with V1.
+V1 runs 3.0 times faster with the same transient RAM: an estimated 2.25 s per Encaps at 1 M simple bytecodes per second, against 6.67 s before. The price is code size, which nearly doubles to 12.7 KB, mostly the unrolled Keccak round. V2 gains 2.8 times: 2.4 from the changes it shares with V1, then 12 % more from a second round of its own (see V2 second round below).
 
 | One ENCAPS command | V1 before | V1 after | V2 before | V2 after |
 | --- | --- | --- | --- | --- |
-| Java Card bytecodes executed (measured) | 3,553,052 | 1,635,717 | 3,607,651 | 1,999,281 |
-| Weighted units (V2: slowest of 20 runs) | 6,659,136 | 2,246,176 | 6,725,488 | 2,765,793 |
-| Time at 2 M units/s | 3.33 s | **1.12 s** | 3.37 s | **1.39 s** |
-| Time at 1 M units/s | 6.67 s | **2.25 s** | 6.74 s | **2.78 s** |
-| Time at 0.5 M units/s | 13.34 s | **4.50 s** | 13.48 s | **5.56 s** |
+| Java Card bytecodes executed (measured) | 3,553,052 | 1,635,781 | 3,607,651 | 1,805,002 |
+| Weighted units (V2: slowest of 20 runs) | 6,659,136 | 2,246,240 | 6,725,488 | 2,438,051 |
+| Time at 2 M units/s | 3.33 s | **1.12 s** | 3.37 s | **1.22 s** |
+| Time at 1 M units/s | 6.67 s | **2.25 s** | 6.74 s | **2.45 s** |
+| Time at 0.5 M units/s | 13.34 s | **4.50 s** | 13.48 s | **4.89 s** |
 | Peer-key registration, one-off, at 1 M units/s | 18.19 s | 4.83 s | 18.82 s | 4.92 s |
 | Transient RAM (jCardSim) | 3,905 B | 3,905 B | 4,069 B | 4,069 B |
 | Stack, worst case with 6 B per frame | 412 B (11 frames) | 396 B (8 frames) | 416 B (11 frames) | 404 B (8 frames) |
 | **Transient RAM + stack** | **4,317 B** | **4,301 B** | **4,485 B** | **4,473 B** |
-| Loaded code (CAP, without Descriptor) | 6,805 B | 13,310 B | 8,376 B | 15,391 B |
-| Tests (both suites, 67 each) | pass | pass | pass | pass |
+| Loaded code (CAP, without Descriptor) | 6,805 B | 12,720 B | 8,376 B | 14,961 B |
+| Tests (both suites, 81 each) | pass | pass | pass | pass |
 
 - **RAM stays flat.** No transient array was added or enlarged. The Keccak frame grows to 94 locals (200 B), but the calls it replaced no longer stack up, so the worst-case stack falls by 16 B in V1.
-- **Code doubles.** `Keccak.permute` is 6,572 B of bytecode, against 855 B before. A version with χ in a loop is 4,728 B and 14 % slower in the permutation (about 6 % on Encaps). About 0.9 KB of V1’s code and 0.7 KB of V2’s are methods that only the other build calls; moving them to version-specific classes would recover it.
+- **Code nearly doubles.** `Keccak.permute` is 6,572 B of bytecode, against 855 B before. A version with χ in a loop is 4,728 B and 14 % slower in the permutation (about 6 % on Encaps). V2’s second round removed the methods that only one build called (loadA, basemulAcc, reduceAcc), which took 590 B off V1 and 430 B off V2.
 - **Registration is 3.8 times faster.** It runs about 30 SHAKE128 permutations to expand Â, so it gains the most from the Keccak rewrite.
-- **V2 now costs 23 % more than V1**, against 1 % before. V1 gained from three changes that V2 cannot take without weakening a countermeasure: the natural butterfly order (V2 shuffles, SC-08), the fused rows (V2 checks each Â polynomial’s checksum in RAM, FI-06) and the lazy reduction in the natural-order inverse NTT.
+- **V2 now costs 8.5 % more than V1**, against 1 % before. After the shared changes it was 23 % slower, because V1 had three changes V2 did not: the natural butterfly order, the fused rows and the lazy inverse NTT. The second round gave V2 the last two without weakening a countermeasure; only the butterfly shuffling (SC-08) remains as a cost.
 - **The 3 s target is now met at 1 M units/s or more.** At the slow end of the assumed range, 0.5 M units/s, V1 still needs 4.5 s.
+
+### V2 second round
+
+After the shared changes V2 still cost 23 % more than V1. Two V2-only changes took that down to 8.5 % with the same RAM and stack, and every countermeasure in place.
+
+| V2, one ENCAPS (slowest of 20 runs) | After shared changes | After second round |
+| --- | --- | --- |
+| Java Card bytecodes executed | 1,999,281 | 1,805,002 |
+| Weighted units | 2,765,793 | 2,438,051 (−12 %) |
+| Row products (4 rows), with checksums | 524,000 (copy, multiply, reduce, verify) | 360,448 |
+| Forward NTT, per transform | 111,798 | 101,032 |
+| Inverse NTT, per transform | 134,682 | 108,068 |
+| Time at 1 M units/s | 2.78 s | 2.45 s |
+| Loaded code | 15,391 B | 14,961 B |
+
+- **Fused rows with inline checksums (FI-06).** V2 now uses V1’s one-pass row product. The Fletcher checksums of the row’s three polynomials are computed in the same pass, four coefficients at a time (s₂ += 4s₁ + 4a₀ + 3a₁ + 2a₂ + a₃, s₁ += a₀ + a₁ + a₂ + a₃), and checked against the stored ones before the row is used further. This costs about 7,400 units per row; the copy of Â into RAM and the separate verify loop are gone. A corrupted row still stops Encaps before any output.
+- **Lazy shuffled inverse NTT (SC-08 kept).** The butterflies still run in a random order per layer, but the index is walked incrementally, b = (b + stride) mod 128, with j = off + b + (b & (128 − len)) instead of a multiply and two shifts. The inverse transform reduces only in the len 8 and 64 layers, as V1 does: the bounds hold layer by layer whatever the order inside a layer.
+- **New tests.** A bit flip in each of the 12 row polynomials (9 of Â, 3 of t̂), a flip in each of the 24 checksum words, and a swap of two coefficients inside a group of four are all detected. Both suites now have 81 tests.
+- **What is left.** The shuffled NTT order costs about 19,000 units per transform over V1’s natural order, and the shuffled CBD about 21,000 units in all.
 
 All figures are reproduced by `gradle time cap stack` and the RAM test; the reports are in `build/reports/time/`, `build/reports/ram/` and `build/cap/`.
 
@@ -178,7 +197,7 @@ Other limits:
 
 - **One mapping assumption.** For each source line, every Java Card instruction is taken to run as often as the line’s class-file instructions do on average. This is exact for straight-line code and close for loop headers.
 - **Not included.** The time to send the 1,088 B ciphertext (about 0.1 s at 115 kbit/s on contact T=1, about 1.2 s at 9,600 bit/s), the VM’s per-APDU overhead, and any NVM wait states when Â is read.
-- **Side channels.** The new Keccak and V1 NTT code keep the constant-time rules: no branch, index or loop bound depends on a secret. They have not been through a leakage test; V2’s countermeasures are unchanged apart from the reductions written out in the shuffled NTT.
+- **Side channels.** The new Keccak and V1 NTT code keep the constant-time rules: no branch, index or loop bound depends on a secret. They have not been through a leakage test; V2’s countermeasures are kept: the NTT order is still shuffled per layer, and the Â and t̂ checksums are still verified at every Encaps, before any output.
 
 Next steps, in order:
 
