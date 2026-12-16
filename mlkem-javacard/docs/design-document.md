@@ -8,6 +8,8 @@ The card performs only **ML-KEM-768 encapsulation** (FIPS 203 Encaps) toward one
 
 Both builds are now implemented, and their CAP files measure well under the code estimate: **6.8 KB of loaded code for V1 and 8.4 KB for V2** (Oracle SDK 3.2 converter, target 3.0.5, both verified).
 
+Measured in the jCardSim simulator, the applet allocates **3,905 B of transient RAM in V1 and 4,069 B in V2**. The worst-case Java Card stack, read from the CAP method headers, adds about 0.4 KB.
+
 Key decisions:
 
 - **No private key on the card.** The card never stores dk and never runs Decaps, so the FO re-encryption, implicit rejection and long-term key protection all go away. The assets to protect are the per-session secrets m, r and K, and the authenticity of the peer key.
@@ -27,13 +29,15 @@ The work ships as two releases from one code base. **V1, functional**, runs Enca
 
 ## KPI at a glance
 
-With the default Balanced profile, the current estimates are **3.7 KB of RAM, about 25 KB of NVM in total, and 0.7 to 2.7 s per Encaps** on a Class A card. All figures are **design estimates, not measurements**. Phase 0 replaces the time figures with measured values (gate G0), and gate G2 checks every KPI on the real card against the target column.
+With the default Balanced profile, the current estimates are **3.7 KB of RAM, about 25 KB of NVM in total, and 0.7 to 2.7 s per Encaps** on a Class A card. All figures are **design estimates, not measurements, except the rows marked measured**. Phase 0 replaces the time figures with measured values (gate G0), and gate G2 checks every KPI on the real card against the target column.
 
 The table gives **V1** figures. V2 adds 350 to 500 B of RAM, 3 to 5 KB of code and 20 to 30 % Encaps time; its full KPIs are in the next section.
 
 | KPI | Low-RAM | Balanced (default) | Fast | Target at G2 |
 | --- | --- | --- | --- | --- |
 | Transient RAM workspace | 1,736 B | 3,656 B | 4,536 B | ≤ 4 KB (Balanced) |
+| Transient RAM, measured (V1 / V2) | not built | 3,905 B / 4,069 B | not built | ≤ 4 KB / ≤ 4.5 KB |
+| Java Card stack, measured worst case (V1 / V2) | not built | about 412 B / 416 B | not built | – |
 | Card RAM required (incl. stack headroom) | 2 KB | 4 KB | 5 KB | – |
 | NVM for the fixed peer key | 5,840 B | 5,840 B | 5,840 B | ≤ 6 KB |
 | NVM for code (release CAP) | 11 to 18 KB | 11 to 18 KB | 11 to 18 KB | ≤ 20 KB |
@@ -47,6 +51,8 @@ The table gives **V1** figures. V2 adds 350 to 500 B of RAM, 3 to 5 KB of code a
 | APDUs per Encaps (extended length) | 1 | 1 | 1 | – |
 
 **Measured code size.** The built V1 CAP loads 6,805 B of code and the V2 CAP 8,376 B. Code plus peer key comes to about 12.6 KB for V1 and 14.2 KB for V2, well inside the 20 KB code and 32 KB total targets. The breakdown is in the code-size section.
+
+**Measured RAM.** The built applet allocates 3,905 B of transient RAM in V1 and 4,069 B in V2, measured in jCardSim. V1 is 249 B over the 3,656 B estimate, mostly the applet’s own buffers; V2 stays inside its 4.5 KB target. The breakdown is in the memory prerequisites section.
 
 For comparison, a straight port of the reference C code would need about 15 KB of RAM. The memory-saving techniques section explains how the design gets this down to 3.7 KB.
 
@@ -74,6 +80,8 @@ The library ships in two versions from one code base. **V1** proves the algorith
 | KPI | V1 | V2 (level B) | V2.1 option (level C, masking) |
 | --- | --- | --- | --- |
 | Transient RAM, Balanced | 3,656 B | 4.0–4.2 KB | 5.5–6.2 KB |
+| Transient RAM, measured | 3,905 B | 4,069 B | not built |
+| Java Card stack, measured worst case | about 412 B | about 416 B | not built |
 | Transient RAM, Low-RAM | 1,736 B | 2.1–2.2 KB | 3.3–4.0 KB |
 | Transient RAM, Fast | 4,536 B | 4.9–5.0 KB | 6.4–7.0 KB |
 | Minimum card RAM, Balanced | 4 KB | 5 KB | 8 KB |
@@ -303,6 +311,31 @@ The figures below are for V1. For V2, plan **5 KB of transient RAM** (Balanced, 
 | Card minimum incl. stack headroom | 2 KB | 4 KB | 5 KB |
 
 Registration at personalisation needs about 0.7 KB: ek is hashed and checked as it arrives, and each Â entry goes through a 512 B staging buffer before its NVM write. The platform's APDU buffer is not counted above. It needs at least 261 B. Extended length of at least 1,100 B lets c leave in a single response.
+
+**Measured transient RAM (Balanced, built applet).** A test installs each build in jCardSim, reads every transient array the simulator hands out, and names it by the applet field that holds it. It also checks that three full sessions allocate nothing more.
+
+| Transient buffer | V1 (B) | V2 (B) |
+| --- | --- | --- |
+| r̂, packed | 1,152 | 1,152 |
+| Ciphertext buffer | 1,088 | 1,088 |
+| Accumulator poly | 512 | 512 |
+| Work poly | 512 | 512 |
+| Keccak state | 200 | 200 |
+| SHAKE block / PRF buffer | 168 | 168 |
+| Random bytes for the countermeasures | – | 160 |
+| KDF and HMAC scratch (applet) | 128 | 128 |
+| G output: K and σ | 64 | 64 |
+| m and K (applet) | 64 | 64 |
+| Session key, AES-128 transient | 16 | 16 |
+| Control-flow counter and output gate | – | 4 |
+| Flags (applet) | 1 | 1 |
+| **Total transient RAM** | **3,905** | **4,069** |
+
+V1 uses 249 B more than the 3,656 B estimate. The applet’s own buffers (m and K, scratch, flags, session key) account for 209 B. The library workspace is 40 B larger, mainly because the SHAKE block has its own 168 B buffer instead of the APDU buffer.
+
+**Measured stack.** The worst case comes from the CAP’s method headers along the deepest call path: an Encaps down through SHAKE into the Keccak permutation, 11 frames deep. The frames take 346 B in V1 and 350 B in V2; `Keccak.permute` alone takes 118 B. With 6 B of VM overhead per frame, the total is about 412 B and 416 B. Native API code (SHA-256, AES, RNG) and the APDU buffer are not counted.
+
+The transient total is what `getAvailableMemory(MEMORY_TYPE_TRANSIENT_DESELECT)` must return at install. On most cards the Java stack is a separate area. If a card counts it against the same memory, V1 needs about 4.3 KB, above the 4 KB card minimum in the table above, and V2 about 4.5 KB.
 
 **Persistent NVM for the fixed peer key (bytes).** No private key is ever stored.
 
