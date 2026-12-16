@@ -32,6 +32,7 @@ Gradle 8 and JDK 17+:
 gradle testV1 testV2      # both test suites in jCardSim
 gradle cap                # build/cap/mlkem-v1.cap and mlkem-v2.cap, verified off card
 gradle stack              # worst-case Java Card stack of both CAPs (build/reports/ram/)
+gradle time               # Encaps time estimate from executed bytecodes (build/reports/time/)
 gradle assemble           # the CAP files, build/libs/mlkem-host.jar and the class jars
 ```
 
@@ -46,11 +47,12 @@ Test reports: `build/reports/tests/testV1/` and `build/reports/tests/testV2/`.
 | `CountermeasureTest` | Faults on Â, t̂ and the checksums: V2 throws 6FA0 and keeps the output gate closed; V1 silently gives a wrong ciphertext; randomisation never changes the result; control-flow counter value |
 | `HostFlowTest` | The host tool's flow (`perso`, then `check`: Encaps on the card, Decaps on the host, AES channel) over the simulator; wrong peer key detected; V2 perso with a wrong issuer key refused (6982) |
 | `RamUsageTest` | Transient RAM and NVM allocated at install, read from jCardSim and named per field; no allocation during three full sessions; RAM within the V1 (4 KB) or V2 (4.5 KB) target. Writes `build/reports/ram/ram-v*.txt` |
+| `EncapsTimeTest` | Runs only under the profiling agent (`gradle time`): counts the bytecodes of registration, 20 ENCAPS commands and GET_CT, and checks that each instrumented Encaps still decapsulates on the host. Skipped in `testV1`/`testV2` |
 
 `AppletTest` also installs V2 with the issuer key wrapped in a `C9` TLV, as some cards
 pass the GlobalPlatform install parameters.
 
-Current result: **testV1 66 tests, 0 failed (10 V2-only skipped); testV2 66 tests, 0 failed (1 V1-only skipped).**
+Current result: **testV1 67 tests, 0 failed (10 V2-only skipped, plus EncapsTimeTest); testV2 67 tests, 0 failed (1 V1-only skipped, plus EncapsTimeTest).**
 
 BouncyCastle is the reference oracle. jCardSim bundles an old BC, so the oracle runs
 in its own class loader (`src/oracle`).
@@ -122,6 +124,59 @@ and `gradle stack` (`scripts/cap-stack.py`, report in `build/reports/ram/stack-v
   `getAvailableMemory(MEMORY_TYPE_TRANSIENT_DESELECT)`; the transient figure is what that
   call must return at install.
 - NVM data, for comparison: 5,824 B (V1) and 5,872 B plus a 32 B issuer key (V2).
+
+## Encaps time
+
+No card was available, so the time is **estimated from measured bytecode counts**.
+`gradle time` runs `EncapsTimeTest` under a Java agent (`src/prof`) that counts every
+bytecode the card classes execute in jCardSim. `scripts/cap-time.py` then maps those counts,
+source line by source line, onto the Java Card bytecode of the converted CAP. The CAP is the
+code the card runs: `sadd` instead of `iadd` + `i2s`, `sinc`, `getfield_s_this` and so on. The
+script weights each bytecode by class and divides by an assumed speed. Reports:
+`build/reports/time/time-v*.txt`.
+
+| One ENCAPS command | V1 | V2 (20 runs: min to max) |
+|---|---|---|
+| Java Card bytecodes executed (measured) | 3,553,052 | 3,605,874 to 3,607,651 |
+| Weighted units (assumed weights) | 6.66 M | 6.72 M (+1.0 %) |
+| Native API calls (2,304 `Util.getShort`, RNG, SHA-256, AES key) | 3 to 21 ms | 4 to 26 ms |
+| **Time at 2 M simple bytecodes/s** | **3.3 s** | **3.4 s** |
+| **Time at 1 M simple bytecodes/s** | **6.7 s** | **6.7 s** |
+| **Time at 0.5 M simple bytecodes/s** | **13.3 s** | **13.5 s** |
+| Peer-key registration, one-off, at 1 M/s | 18 s | 19 s |
+
+- **Weights, in simple bytecodes** (assumed): local and short operations 1, `int` operations 2,
+  multiply 3, array access 3, field access 2, invoke 10, return 3. The 0.5 to 2 M/s speed is
+  the design doc's assumption. Phase 0 measures the real speed, weights and native costs on
+  the target card. The bytecode counts are measured.
+- **Mapping check.** Every method of both CAPs decodes to exactly its body size, and no
+  executed instruction falls on a source line that has no Java Card code.
+- **Where the time goes (V1):**
+
+  | Part | Share |
+  |---|---|
+  | Keccak | 60 % |
+  | Polynomial arithmetic | 16 % |
+  | NTT | 10 % |
+  | A·r and glue | 7 % |
+  | Compress and encode | 5 % |
+  | CBD sampling | 3 % |
+
+  An Encaps runs 8 Keccak permutations of about 497,000 units each. That is 0.25 to 1.0 s per
+  permutation, against 40 to 150 ms in the design estimate. Method calls alone take 22 % of
+  the units: the Keccak lane helpers `hi`, `lo`, `set` and `setRot` are called about 57,800
+  times per Encaps, and `montRed` and `fqmul` about 15,000 times each.
+- **V2 costs 1.0 % more than V1**, not the 20 to 30 % the design assumed. Shuffling is an
+  affine index permutation read from a table, the random delays are at most 15 `fqmul` per
+  site, and the `Sec` checks take 0.9 %.
+- **Result:** with this code, Encaps misses the 3 s target at every assumed speed. Inlining
+  the Keccak lane helpers and the reductions, as the design's coding rules ask, is the first
+  optimisation to make. A card with native SHAKE would remove most of the Keccak share.
+- **Not included:**
+  - the APDU transfer: GET_CT returns 1,088 B, which takes about 0.1 s at 115 kbit/s
+    (contact T=1) and about 1.2 s at 9,600 bit/s;
+  - NVM read time beyond the `getShort` calls;
+  - the platform's own overhead per APDU.
 
 ## Loading through the ISD (GlobalPlatform)
 
@@ -205,8 +260,9 @@ Design document, countermeasure catalogue and both slide decks: see [`docs/`](do
 
 ## Limitations (read before any evaluation)
 
-- **Not measured on a card.** jCardSim runs on a JVM: no timing, RAM or side-channel
-  figures can come from these tests. The KPI tables in the design doc are estimates.
+- **Not measured on a card.** jCardSim runs on a JVM. The RAM figures and the executed
+  bytecode counts come from it, but the Encaps time still rests on an assumed bytecode speed,
+  and no side-channel figure can come from these tests.
 - **Not tested on a card or through a real ISD.** The GP scripts and `card-test.sh` need a
   Java Card with `int` support and a PC/SC reader. Here, the host tool's flow is tested
   over the simulator, and the scripts in `--dry-run` mode and with ShellCheck.

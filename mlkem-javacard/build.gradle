@@ -34,6 +34,10 @@ sourceSets {
     host {
         java { srcDirs = ['src/host/java', 'src/oracle/java'] }
     }
+    // Bytecode-counting Java agent for the Encaps time estimate (gradle time)
+    prof {
+        java { srcDirs = ['src/prof/java'] }
+    }
     test {
         java { srcDirs = ['src/test/java'] }
         resources { srcDirs = ['src/test/resources'] }
@@ -53,6 +57,7 @@ dependencies {
     // jCardSim provides the Java Card API (javacard.framework, javacard.security) and the simulator
     javacardApi 'com.licel:jcardsim:2.2.2'
     bouncy 'org.bouncycastle:bcprov-jdk18on:1.87'
+    profImplementation 'org.ow2.asm:asm:9.8'
 
     testImplementation 'com.licel:jcardsim:2.2.2'
     testImplementation platform('org.junit:junit-bom:5.11.4')
@@ -71,8 +76,9 @@ tasks.named('compileV2Java') { options.release = 8; options.compilerArgs += ['-X
 tasks.named('compileOracleJava') { options.release = 17 }
 tasks.named('compileTestJava') { options.release = 17 }
 tasks.named('compileHostJava') { options.release = 17 }
+tasks.named('compileProfJava') { options.release = 17 }
 
-def versionTest(String name, SourceSet build) {
+def versionTest(String name, SourceSet build, Closure extra = null) {
     tasks.register(name, Test) {
         description = "Runs the test suite against the ${build.name} build"
         group = 'verification'
@@ -91,10 +97,55 @@ def versionTest(String name, SourceSet build) {
         }
         reports.html.outputLocation = layout.buildDirectory.dir("reports/tests/${name}")
         reports.junitXml.outputLocation = layout.buildDirectory.dir("test-results/${name}")
+        if (extra) { extra.delegate = delegate; extra() }
     }
 }
 versionTest('testV1', sourceSets.v1)
 versionTest('testV2', sourceSets.v2)
+
+// ---------------------------------------------------------------- Encaps time
+// gradle time -> build/reports/time/time-v1.txt and time-v2.txt
+// profileV1/V2 run EncapsTimeTest under a Java agent that counts every bytecode the
+// card classes execute; scripts/cap-time.py maps the counts onto the Java Card
+// bytecode of the CAP, line by line, and applies a cost model per bytecode.
+tasks.register('profAgentJar', Jar) {
+    archiveBaseName = 'mlkem-prof-agent'
+    manifest { attributes 'Premain-Class': 'org.pqc.prof.Agent' }
+    from sourceSets.prof.output
+    from({ sourceSets.prof.runtimeClasspath.filter { it.name.endsWith('.jar') }.collect { zipTree(it) } }) {
+        exclude 'META-INF/**', 'module-info.class'
+    }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}
+['v1', 'v2'].each { v ->
+    def V = v.toUpperCase()
+    def tsv = layout.buildDirectory.file("reports/time/prof-${v}.tsv")
+    versionTest("profile${V}", sourceSets[v]) {
+        description = "Counts the bytecodes one Encaps executes in the ${V} build"
+        group = 'javacard'
+        dependsOn 'profAgentJar'
+        filter { includeTestsMatching '*EncapsTimeTest' }
+        jvmArgumentProviders.add({ ["-javaagent:${tasks.profAgentJar.archiveFile.get().asFile}".toString()] } as CommandLineArgumentProvider)
+        systemProperty 'prof.out', tsv.get().asFile.absolutePath
+        outputs.file tsv
+    }
+    tasks.register("time${V}", Exec) {
+        description = "Encaps time estimate of ${V}: executed bytecodes times a cost model"
+        group = 'javacard'
+        dependsOn "profile${V}", "convertDebug${V}"
+        doFirst {
+            def cap = fileTree(layout.buildDirectory.dir("cap-debug/${v}")).include('**/*.cap').singleFile
+            commandLine 'python3', "${rootDir}/scripts/cap-time.py", cap.absolutePath,
+                    tsv.get().asFile.absolutePath,
+                    layout.buildDirectory.file("reports/time/time-${v}.txt").get().asFile.absolutePath
+        }
+    }
+}
+tasks.register('time') {
+    description = 'Encaps time estimate of V1 and V2 (build/reports/time/time-*.txt)'
+    group = 'javacard'
+    dependsOn 'timeV1', 'timeV2'
+}
 
 tasks.named('test') { enabled = false }
 tasks.named('check') { dependsOn 'testV1', 'testV2' }
