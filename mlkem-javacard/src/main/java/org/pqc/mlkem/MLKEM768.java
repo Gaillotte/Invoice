@@ -207,17 +207,11 @@ public final class MLKEM768 {
         // u[i] = invNTT(sum_j at[i][j] o y-hat[j]) + e1[i], compressed to 10 bits
         for (short t = 0; t < (short) 3; t++) {
             short i = Config.HARDENED ? ORDERS[(short) (ou + t)] : t;
+            short cnt = mulRow(i);
             if (Config.HARDENED) {
-                for (short j = 0; j < (short) 3; j++) {
-                    loadA(i, j);
-                    short cnt = basemulAcc(j);
-                    Sec.step(state, cnt);
-                }
-                reduceAcc();
-            } else {
-                mulRow(i);
+                Sec.step(state, cnt);
             }
-            short cnt = Poly.invNtt(acc, (short) 0, rnd, (short) (R_NTT + 14 * (3 + i)));
+            cnt = Poly.invNtt(acc, (short) 0, rnd, (short) (R_NTT + 14 * (3 + i)));
             if (Config.HARDENED) {
                 Sec.step(state, cnt);
             }
@@ -230,18 +224,11 @@ public final class MLKEM768 {
         }
 
         // v = invNTT(t-hat o y-hat) + e2 + Decompress_1(m), compressed to 4 bits
+        short cnt = mulRow((short) 3);
         if (Config.HARDENED) {
-            for (short j = 0; j < (short) 3; j++) {
-                decodeT(j);
-                Sec.verifyChecksum(work, chk, (short) (18 + (j << 1)));
-                short cnt = basemulAcc(j);
-                Sec.step(state, cnt);
-            }
-            reduceAcc();
-        } else {
-            mulRow((short) 3);
+            Sec.step(state, cnt);
         }
-        short cnt = Poly.invNtt(acc, (short) 0, rnd, (short) (R_NTT + 14 * 6));
+        cnt = Poly.invNtt(acc, (short) 0, rnd, (short) (R_NTT + 14 * 6));
         if (Config.HARDENED) {
             Sec.step(state, cnt);
         }
@@ -284,18 +271,6 @@ public final class MLKEM768 {
         }
     }
 
-    /** Loads at[i][j] from NVM into work; V2 verifies its checksum on the way [FI-06]. */
-    private void loadA(short i, short j) {
-        short p = (short) (i * 3 + j);
-        short base = (short) (p * POLY16_LEN);
-        for (short k = 0; k < Poly.N; k++) {
-            work[k] = Util.getShort(ahat, (short) (base + (short) (k << 1)));
-        }
-        if (Config.HARDENED) {
-            Sec.verifyChecksum(work, chk, (short) (p << 1));
-        }
-    }
-
     /** t-hat[j] = ByteDecode_12 of ek, into work. */
     private void decodeT(short j) {
         short p = (short) (j * POLY12_LEN);
@@ -310,75 +285,35 @@ public final class MLKEM768 {
     }
 
     /**
-     * acc (+)= work o y-hat[j] in the NTT domain. Returns 64, the pair count.
-     * y-hat[j] is unpacked from 12 bits on the fly, four coefficients at a time.
-     * Each base multiplication takes three Montgomery reductions instead of five:
-     * r0 = mont(mont(a1 b1) zeta + a0 b0), r1 = mont(a0 b1 + a1 b0), all below q 2^15.
-     */
-    private short basemulAcc(short j) {
-        boolean first = j == 0;
-        short p = (short) (j * POLY12_LEN);
-        for (short k = 0; k < Poly.N; k = (short) (k + 4)) {
-            short zeta = Poly.ZETAS[(short) (64 + (k >> 2))];
-            short x0 = (short) (rhat[p] & 0xFF);
-            short x1 = (short) (rhat[(short) (p + 1)] & 0xFF);
-            short x2 = (short) (rhat[(short) (p + 2)] & 0xFF);
-            short b0 = (short) (x0 | ((x1 & 0x0F) << 8));
-            short b1 = (short) ((x1 >> 4) | (x2 << 4));
-            x0 = (short) (rhat[(short) (p + 3)] & 0xFF);
-            x1 = (short) (rhat[(short) (p + 4)] & 0xFF);
-            x2 = (short) (rhat[(short) (p + 5)] & 0xFF);
-            short b2 = (short) (x0 | ((x1 & 0x0F) << 8));
-            short b3 = (short) ((x1 >> 4) | (x2 << 4));
-            p = (short) (p + 6);
-
-            short a0 = work[k];
-            short a1 = work[(short) (k + 1)];
-            int m = a1 * b1;
-            m = (short) ((m - (short) (m * QINV) * Poly.Q) >> 16) * zeta + a0 * b0;
-            short r0 = (short) ((m - (short) (m * QINV) * Poly.Q) >> 16);
-            m = a0 * b1 + a1 * b0;
-            short r1 = (short) ((m - (short) (m * QINV) * Poly.Q) >> 16);
-
-            short k2 = (short) (k + 2);
-            a0 = work[k2];
-            a1 = work[(short) (k2 + 1)];
-            m = a1 * b3;
-            m = (short) ((m - (short) (m * QINV) * Poly.Q) >> 16) * (short) -zeta + a0 * b2;
-            short r2 = (short) ((m - (short) (m * QINV) * Poly.Q) >> 16);
-            m = a0 * b3 + a1 * b2;
-            short r3 = (short) ((m - (short) (m * QINV) * Poly.Q) >> 16);
-
-            if (first) {
-                acc[k] = r0;
-                acc[(short) (k + 1)] = r1;
-                acc[k2] = r2;
-                acc[(short) (k2 + 1)] = r3;
-            } else {
-                acc[k] += r0;
-                acc[(short) (k + 1)] += r1;
-                acc[k2] += r2;
-                acc[(short) (k2 + 1)] += r3;
-            }
-        }
-        return 64;
-    }
-
-    /**
-     * V1: acc = sum over j of row[j] o y-hat[j], one pass for the whole row. row is
+     * acc = sum over j of row[j] o y-hat[j], one pass for the whole row. row is
      * the cached A-hat row i (16-bit big-endian words in NVM) for i < 3, or t-hat
      * (12-bit packed in ek) for i = 3. For each group of four coefficients the three
      * products are summed in int and reduced once: 5 Montgomery reductions per pair
      * of coefficients instead of 9, no copy of A-hat into RAM, no read-modify-write
      * of acc, no separate reduction pass. Every factor is in [0, q), so each sum
      * stays below 3 * 2 q^2 < q 2^15, and the result is below q in absolute value.
+     *
+     * <p>V2 computes the Fletcher checksums of the three row polynomials in the same
+     * pass, four coefficients at a time, and checks them against the ones stored at
+     * registration before the row is used any further [FI-06, SE-09]. A corrupted
+     * row therefore stops Encaps before any output, without a second read of A-hat.
+     *
+     * @return in V2, the number of coefficient groups processed (192), for the
+     *         control-flow counter; 0 in V1
      */
-    private void mulRow(short i) {
+    private short mulRow(short i) {
         final byte[] r = rhat;
         final byte[] a = i < (short) 3 ? ahat : ek;
         final short[] out = acc;
         final boolean wide = i < (short) 3;
         final short base = wide ? (short) (i * 3 * POLY16_LEN) : 0;
+        short f10 = 0;   // V2 checksums of row[0], row[1], row[2]: s1 and s2 of each
+        short f20 = 0;
+        short f11 = 0;
+        short f21 = 0;
+        short f12 = 0;
+        short f22 = 0;
+        short groups = 0;
         for (short k = 0; k < Poly.N; k = (short) (k + 4)) {
             short zeta = Poly.ZETAS[(short) (64 + (k >> 2))];
             short packed = (short) (k + (short) (k >> 1));    // byte offset of coefficient k at 12 bits
@@ -420,6 +355,24 @@ public final class MLKEM768 {
                     a2 = (short) (x0 | ((x1 & 0x0F) << 8));
                     a3 = (short) ((x1 >> 4) | (x2 << 4));
                 }
+                if (Config.HARDENED) {
+                    // Fletcher over a0..a3 at once: s2 += 4 s1 + 4 a0 + 3 a1 + 2 a2 + a3
+                    short t2 = (short) (a0 + a1);
+                    short t3 = (short) (t2 + a2);
+                    short t4 = (short) (t3 + a3);
+                    short w = (short) ((short) (a0 + t2) + (short) (t3 + t4));
+                    if (j == 0) {
+                        f20 = (short) (f20 + (short) (f10 << 2) + w);
+                        f10 = (short) (f10 + t4);
+                    } else if (j == 1) {
+                        f21 = (short) (f21 + (short) (f11 << 2) + w);
+                        f11 = (short) (f11 + t4);
+                    } else {
+                        f22 = (short) (f22 + (short) (f12 << 2) + w);
+                        f12 = (short) (f12 + t4);
+                    }
+                    groups++;
+                }
                 int m = a1 * b1;
                 s0 += (short) ((m - (short) (m * QINV) * Poly.Q) >> 16) * zeta + a0 * b0;
                 s1 += a0 * b1 + a1 * b0;
@@ -432,13 +385,16 @@ public final class MLKEM768 {
             out[(short) (k + 2)] = (short) ((s2 - (short) (s2 * QINV) * Poly.Q) >> 16);
             out[(short) (k + 3)] = (short) ((s3 - (short) (s3 * QINV) * Poly.Q) >> 16);
         }
-    }
-
-    private void reduceAcc() {
-        for (short k = 0; k < Poly.N; k++) {
-            short x = acc[k];
-            acc[k] = (short) (x - (short) ((BARRETT_V * x + (1 << 25)) >> 26) * Poly.Q);
+        if (Config.HARDENED) {
+            short o = wide ? (short) (i * 6) : (short) 18;
+            Sec.checkEq(f10, chk[o]);
+            Sec.checkEq(f20, chk[(short) (o + 1)]);
+            Sec.checkEq(f11, chk[(short) (o + 2)]);
+            Sec.checkEq(f21, chk[(short) (o + 3)]);
+            Sec.checkEq(f12, chk[(short) (o + 4)]);
+            Sec.checkEq(f22, chk[(short) (o + 5)]);
         }
+        return groups;
     }
 
     /** Compress_10 and ByteEncode_10 of acc into c[i*320 ..]. Returns 64, the group count. */

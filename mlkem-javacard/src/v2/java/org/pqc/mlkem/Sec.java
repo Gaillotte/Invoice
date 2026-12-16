@@ -96,17 +96,6 @@ public final class Sec {
         out[(short) (o + 1)] = s2;
     }
 
-    /** Recomputes the checksum of w and compares it with chk[o], chk[o+1] [FI-06, SE-09]. */
-    public static void verifyChecksum(short[] w, short[] chk, short o) {
-        short s1 = 0;
-        short s2 = 0;
-        for (short k = 0; k < Poly.N; k++) {
-            s1 = (short) (s1 + w[k]);
-            s2 = (short) (s2 + s1);
-        }
-        checkEq(s1, chk[o]);
-        checkEq(s2, chk[(short) (o + 1)]);
-    }
 
     /** The life cycle s must be a or b, checked twice [FI-02, LG-02]. */
     public static void requireState(short s, short a, short b) {

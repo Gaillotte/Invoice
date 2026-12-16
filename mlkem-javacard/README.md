@@ -72,17 +72,17 @@ SDK 3.2 converter, `-target 3.0.5 -i`; both CAPs pass the off-card verifier:
 
 | Component | V1 | V2 | Δ |
 |---|---|---|---|
-| Method (bytecode) | 11,741 B | 13,569 B | +1,828 B |
-| ConstantPool | 421 B | 505 B | +84 B |
-| RefLocation | 436 B | 595 B | +159 B |
+| Method (bytecode) | 11,177 B | 13,175 B | +1,998 B |
+| ConstantPool | 421 B | 493 B | +72 B |
+| RefLocation | 410 B | 571 B | +161 B |
 | StaticField (NTT and Keccak tables) | 488 B | 488 B | 0 |
 | Header, Directory, Import, Applet, Class | 224 B | 234 B | +10 B |
-| **Loaded code** | **13,310 B** | **15,391 B** | **+2,081 B (+16 %)** |
+| **Loaded code** | **12,720 B** | **14,961 B** | **+2,241 B (+18 %)** |
 
 Before the performance work (see Encaps time) the loaded code was 6,805 B (V1) and
 8,376 B (V2); the unrolled Keccak round accounts for most of the growth.
 
-The `.cap` files themselves are larger (about 55 KB for V1, 64 KB for V2) because they
+The `.cap` files themselves are larger (about 53 KB for V1, 63 KB for V2) because they
 also carry the class files and the Descriptor component, which GlobalPlatformPro does
 not send to the card. On top of the code, an installed instance holds about 5.8 KB of
 persistent data (ek, Â, H(ek)); V2 adds 48 B of matrix checksums.
@@ -147,11 +147,11 @@ The profile and the optimisations are explained in
 
 | One ENCAPS command | V1 first build | **V1 now** | V2 first build | **V2 now** |
 |---|---|---|---|---|
-| Java Card bytecodes executed (measured) | 3,553,052 | **1,635,717** | 3,607,651 | **1,999,281** |
-| Weighted units (V2: slowest of 20 runs) | 6.66 M | **2.25 M** | 6.73 M | **2.77 M** |
-| Time at 2 M simple bytecodes/s | 3.3 s | **1.1 s** | 3.4 s | **1.4 s** |
-| Time at 1 M simple bytecodes/s | 6.7 s | **2.2 s** | 6.7 s | **2.8 s** |
-| Time at 0.5 M simple bytecodes/s | 13.3 s | **4.5 s** | 13.5 s | **5.6 s** |
+| Java Card bytecodes executed (measured) | 3,553,052 | **1,635,781** | 3,607,651 | **1,805,002** |
+| Weighted units (V2: slowest of 20 runs) | 6.66 M | **2.25 M** | 6.73 M | **2.44 M** |
+| Time at 2 M simple bytecodes/s | 3.3 s | **1.1 s** | 3.4 s | **1.2 s** |
+| Time at 1 M simple bytecodes/s | 6.7 s | **2.2 s** | 6.7 s | **2.4 s** |
+| Time at 0.5 M simple bytecodes/s | 13.3 s | **4.5 s** | 13.5 s | **4.9 s** |
 | Peer-key registration, one-off, at 1 M/s | 18.2 s | **4.8 s** | 18.8 s | **4.9 s** |
 | Transient RAM + worst-case stack | 4,317 B | **4,301 B** | 4,485 B | **4,473 B** |
 
@@ -169,16 +169,19 @@ The profile and the optimisations are explained in
   - The Montgomery and Barrett reductions are written out in the NTT, the base
     multiplication and the compression.
   - Base multiplication does 3 reductions per pair instead of 5.
-  - V1 multiplies each row of Â (or t̂) in one pass, with one reduction per output and Â read
-    inline from NVM.
-  - The V1 inverse NTT reduces lazily, in 2 layers of 7.
+  - Each row of Â (or t̂) is multiplied in one pass, with one reduction per output and Â read
+    inline from NVM. V2 computes the row's three Fletcher checksums in the same pass, four
+    coefficients at a time, and checks them before the row is used further.
+  - The inverse NTT reduces lazily, in 2 layers of 7, in both builds. V2's shuffled order
+    walks the butterflies with an incremental index, `j = off + b + (b & (128 - len))`.
   - CBD works on 16-bit words.
 - **Where the time goes now (V1):** Keccak 45 %, NTT and inverse NTT 27 %, row products 15 %,
   compression 7 %, CBD 3 %. Method calls are below 1 % of the units (22 % before).
-- **V2 now costs 23 % more than V1.** V2 keeps the shuffled NTT order (SC-08) and checks each
-  Â polynomial's checksum in RAM (FI-06), so it cannot take the natural-order NTT or the fused
-  rows.
-- **Code size** grows to 13,310 B (V1) and 15,391 B (V2) of loaded code, mostly the unrolled
+- **V2 now costs 8.5 % more than V1** (23 % before its own optimisation, 2.77 M units).
+  The rest is the shuffled NTT order (SC-08): a forward NTT costs 101,000 units against
+  82,000 in V1, an inverse NTT 108,000 against 90,000. The inline checksums (FI-06) cost about
+  7,400 units per row, and the shuffled CBD 21,000 units in all.
+- **Code size** grows to 12,720 B (V1) and 14,961 B (V2) of loaded code, mostly the unrolled
   Keccak round (6,572 B). RAM does not grow.
 - **Not included:**
   - the APDU transfer: GET_CT returns 1,088 B, which takes about 0.1 s at 115 kbit/s
@@ -249,7 +252,7 @@ V2 install parameters: the application data must be the 32-byte issuer HMAC key.
 | FI-01 | Hardened booleans and states (0x5AA5 / 0xA55A, 0x1E87 …) | `Sec`, `MLKEMApplet` |
 | FI-02 | Double checks on states, MAC and control flow | throughout |
 | FI-03 | Control-flow counter checked against `CF_EXPECTED` | `MLKEM768.encaps` |
-| FI-06, SE-09 | Fletcher checksums of Â and t̂ in NVM, verified on every use | `MLKEM768.loadA`, `decodeT` |
+| FI-06, SE-09 | Fletcher checksums of Â and t̂ in NVM, verified on every use, in the same pass as the row product | `MLKEM768.mulRow`, `Sec.checksum` |
 | FI-07, FI-10 | Output gate opens last; GET_CT refuses while closed | `MLKEM768`, `getCt` |
 | FI-09 | Attack counter in a transaction; terminate and wipe after 3 events | `onAttack` |
 | FI-12, LG-14 | Single exception path; unknown errors → 6F00 after a wipe | `process` |

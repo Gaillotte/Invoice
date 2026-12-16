@@ -72,22 +72,25 @@ public final class Poly {
     public static short ntt(short[] a, short off, byte[] perm, short permOff) {
         short count = 0;
         if (Config.HARDENED && perm != null) {
+            // Butterfly b of a layer sits in group g = b >> log2(len), at j = off + 2 g len
+            // + (b & (len - 1)) = off + b + (b & (128 - len)). b walks the 128 butterflies
+            // from a random start with a random odd step, so each runs exactly once.
             short layer = 0;
             for (short len = 128; len >= 2; len = (short) (len >> 1)) {
-                short start = (short) (perm[(short) (permOff + 2 * layer)] & 0x7F);
+                short b = (short) (perm[(short) (permOff + 2 * layer)] & 0x7F);
                 short stride = (short) ((perm[(short) (permOff + 2 * layer + 1)] & 0x7F) | 1);
-                short lenLog = (short) (7 - log2((short) (128 / len)));
+                short lenLog = log2(len);
+                short hi = (short) (128 - len);
                 short zoff = (short) (128 / len);
                 for (short i = 0; i < (short) 128; i++) {
-                    short b = (short) ((start + i * stride) & 0x7F);
-                    short g = (short) (b >> lenLog);
-                    short j = (short) (off + (short) (g << (short) (lenLog + 1)) + (short) (b & (short) (len - 1)));
+                    short j = (short) (off + b + (short) (b & hi));
                     short jl = (short) (j + len);
-                    int p = ZETAS[(short) (zoff + g)] * a[jl];
+                    int p = ZETAS[(short) (zoff + (short) (b >> lenLog))] * a[jl];
                     short t = (short) ((p - (short) (p * QINV) * Q) >> 16);
                     short x = a[j];
                     a[jl] = (short) (x - t);
                     a[j] = (short) (x + t);
+                    b = (short) ((short) (b + stride) & 0x7F);
                     count++;
                 }
                 layer++;
@@ -128,24 +131,40 @@ public final class Poly {
     public static short invNtt(short[] a, short off, byte[] perm, short permOff) {
         short count = 0;
         if (Config.HARDENED && perm != null) {
+            // Same walk as the forward NTT, and the same lazy reduction as the natural
+            // order below: the bounds hold layer by layer, whatever the order inside a layer.
             short layer = 0;
             for (short len = 2; len <= 128; len = (short) (len << 1)) {
-                short start = (short) (perm[(short) (permOff + 2 * layer)] & 0x7F);
+                short b = (short) (perm[(short) (permOff + 2 * layer)] & 0x7F);
                 short stride = (short) ((perm[(short) (permOff + 2 * layer + 1)] & 0x7F) | 1);
                 short lenLog = log2(len);
+                short hi = (short) (128 - len);
                 short zbase = (short) ((short) (256 / len) - 1);
-                for (short i = 0; i < (short) 128; i++) {
-                    short b = (short) ((start + i * stride) & 0x7F);
-                    short g = (short) (b >> lenLog);
-                    short j = (short) (off + (short) (g << (short) (lenLog + 1)) + (short) (b & (short) (len - 1)));
-                    short jl = (short) (j + len);
-                    short t = a[j];
-                    short u = a[jl];
-                    short x = (short) (t + u);
-                    a[j] = (short) (x - (short) ((BARRETT_V * x + (1 << 25)) >> 26) * Q);
-                    int p = ZETAS[(short) (zbase - g)] * (short) (u - t);
-                    a[jl] = (short) ((p - (short) (p * QINV) * Q) >> 16);
-                    count++;
+                if (len == 8 || len == 64) {
+                    for (short i = 0; i < (short) 128; i++) {
+                        short j = (short) (off + b + (short) (b & hi));
+                        short jl = (short) (j + len);
+                        short t = a[j];
+                        short u = a[jl];
+                        short x = (short) (t + u);
+                        a[j] = (short) (x - (short) ((BARRETT_V * x + (1 << 25)) >> 26) * Q);
+                        int p = ZETAS[(short) (zbase - (short) (b >> lenLog))] * (short) (u - t);
+                        a[jl] = (short) ((p - (short) (p * QINV) * Q) >> 16);
+                        b = (short) ((short) (b + stride) & 0x7F);
+                        count++;
+                    }
+                } else {
+                    for (short i = 0; i < (short) 128; i++) {
+                        short j = (short) (off + b + (short) (b & hi));
+                        short jl = (short) (j + len);
+                        short t = a[j];
+                        short u = a[jl];
+                        a[j] = (short) (t + u);
+                        int p = ZETAS[(short) (zbase - (short) (b >> lenLog))] * (short) (u - t);
+                        a[jl] = (short) ((p - (short) (p * QINV) * Q) >> 16);
+                        b = (short) ((short) (b + stride) & 0x7F);
+                        count++;
+                    }
                 }
                 layer++;
             }

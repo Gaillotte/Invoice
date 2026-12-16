@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javacard.framework.ISOException;
 
@@ -60,6 +62,59 @@ class CountermeasureTest {
         assumeTrue(TestSupport.hardened());
         TestSupport.Lib lib = registered();
         lib.chk[3] ^= 0x0100;
+        ISOException e = assertThrows(ISOException.class, () -> lib.encaps(TestSupport.hex(vector().m())));
+        assertEquals(Sec.SW_ATTACK, e.getReason());
+    }
+
+    /**
+     * The row product checks the checksums of all three polynomials of a row in the
+     * same pass: a fault in any of the 9 Â polynomials (first or last coefficient)
+     * or the 3 t̂ polynomials must stop Encaps.
+     */
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11})
+    void v2DetectsFaultInEveryRowPolynomial(int poly) {
+        assumeTrue(TestSupport.hardened());
+        byte[] m = TestSupport.hex(vector().m());
+        for (int at : new int[] {0, 255}) {
+            TestSupport.Lib lib = registered();
+            if (poly < 9) {
+                lib.ahat[poly * 512 + 2 * at + 1] ^= 0x01;
+            } else {
+                lib.ek[(poly - 9) * 384 + at * 3 / 2] ^= 0x01;
+            }
+            ISOException e = assertThrows(ISOException.class, () -> lib.encaps(m), "poly " + poly + " at " + at);
+            assertEquals(Sec.SW_ATTACK, e.getReason());
+        }
+    }
+
+    /** Every stored checksum word is checked at every Encaps. */
+    @Test
+    void v2EveryChecksumWordIsChecked() {
+        assumeTrue(TestSupport.hardened());
+        byte[] m = TestSupport.hex(vector().m());
+        for (int w = 0; w < MLKEM768.CHK_LEN; w++) {
+            TestSupport.Lib lib = registered();
+            lib.chk[w] ^= 0x0001;
+            final int word = w;
+            ISOException e = assertThrows(ISOException.class, () -> lib.encaps(m), "word " + word);
+            assertEquals(Sec.SW_ATTACK, e.getReason());
+        }
+    }
+
+    /** Swapping two coefficients of a group of four keeps the sum; the second checksum catches it. */
+    @Test
+    void v2DetectsSwappedCoefficients() {
+        assumeTrue(TestSupport.hardened());
+        TestSupport.Lib lib = registered();
+        int p = 4 * 512 + 2 * 40;   // row 1, column 1, coefficients 40 and 41
+        byte b0 = lib.ahat[p];
+        byte b1 = lib.ahat[p + 1];
+        lib.ahat[p] = lib.ahat[p + 2];
+        lib.ahat[p + 1] = lib.ahat[p + 3];
+        lib.ahat[p + 2] = b0;
+        lib.ahat[p + 3] = b1;
+        org.junit.jupiter.api.Assumptions.assumeFalse(lib.ahat[p] == b0 && lib.ahat[p + 1] == b1);
         ISOException e = assertThrows(ISOException.class, () -> lib.encaps(TestSupport.hex(vector().m())));
         assertEquals(Sec.SW_ATTACK, e.getReason());
     }
