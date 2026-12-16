@@ -72,12 +72,12 @@ SDK 3.2 converter, `-target 3.0.5 -i`; both CAPs pass the off-card verifier:
 
 | Component | V1 | V2 | Δ |
 |---|---|---|---|
-| Method (bytecode) | 11,177 B | 13,175 B | +1,998 B |
+| Method (bytecode) | 11,177 B | 13,320 B | +2,143 B |
 | ConstantPool | 421 B | 493 B | +72 B |
 | RefLocation | 410 B | 571 B | +161 B |
 | StaticField (NTT and Keccak tables) | 488 B | 488 B | 0 |
 | Header, Directory, Import, Applet, Class | 224 B | 234 B | +10 B |
-| **Loaded code** | **12,720 B** | **14,961 B** | **+2,241 B (+18 %)** |
+| **Loaded code** | **12,720 B** | **15,106 B** | **+2,386 B (+19 %)** |
 
 Before the performance work (see Encaps time) the loaded code was 6,805 B (V1) and
 8,376 B (V2); the unrolled Keccak round accounts for most of the growth.
@@ -147,11 +147,11 @@ The profile and the optimisations are explained in
 
 | One ENCAPS command | V1 first build | **V1 now** | V2 first build | **V2 now** |
 |---|---|---|---|---|
-| Java Card bytecodes executed (measured) | 3,553,052 | **1,635,781** | 3,607,651 | **1,805,002** |
-| Weighted units (V2: slowest of 20 runs) | 6.66 M | **2.25 M** | 6.73 M | **2.44 M** |
+| Java Card bytecodes executed (measured) | 3,553,052 | **1,635,781** | 3,607,651 | **1,770,501** |
+| Weighted units (V2: slowest of 20 runs) | 6.66 M | **2.25 M** | 6.73 M | **2.39 M** |
 | Time at 2 M simple bytecodes/s | 3.3 s | **1.1 s** | 3.4 s | **1.2 s** |
 | Time at 1 M simple bytecodes/s | 6.7 s | **2.2 s** | 6.7 s | **2.4 s** |
-| Time at 0.5 M simple bytecodes/s | 13.3 s | **4.5 s** | 13.5 s | **4.9 s** |
+| Time at 0.5 M simple bytecodes/s | 13.3 s | **4.5 s** | 13.5 s | **4.8 s** |
 | Peer-key registration, one-off, at 1 M/s | 18.2 s | **4.8 s** | 18.8 s | **4.9 s** |
 | Transient RAM + worst-case stack | 4,317 B | **4,301 B** | 4,485 B | **4,473 B** |
 
@@ -173,15 +173,17 @@ The profile and the optimisations are explained in
     inline from NVM. V2 computes the row's three Fletcher checksums in the same pass, four
     coefficients at a time, and checks them before the row is used further.
   - The inverse NTT reduces lazily, in 2 layers of 7, in both builds. V2's shuffled order
-    walks the butterflies with an incremental index, `j = off + b + (b & (128 - len))`.
+    runs group by group: the groups in a random affine order, the butterflies of each group in
+    a second one, so the zeta is read once per group and each butterfly's slot in time stays
+    uniform over the layer.
   - CBD works on 16-bit words.
 - **Where the time goes now (V1):** Keccak 45 %, NTT and inverse NTT 27 %, row products 15 %,
   compression 7 %, CBD 3 %. Method calls are below 1 % of the units (22 % before).
-- **V2 now costs 8.5 % more than V1** (23 % before its own optimisation, 2.77 M units).
-  The rest is the shuffled NTT order (SC-08): a forward NTT costs 101,000 units against
-  82,000 in V1, an inverse NTT 108,000 against 90,000. The inline checksums (FI-06) cost about
+- **V2 now costs 6.3 % more than V1** (23 % before its own optimisation, 2.77 M units).
+  The rest is mostly the shuffled NTT order (SC-08): a forward NTT costs 93,600 units against
+  82,400 in V1, an inverse NTT 101,000 against 89,700. The inline checksums (FI-06) cost about
   7,400 units per row, and the shuffled CBD 21,000 units in all.
-- **Code size** grows to 12,720 B (V1) and 14,961 B (V2) of loaded code, mostly the unrolled
+- **Code size** grows to 12,720 B (V1) and 15,106 B (V2) of loaded code, mostly the unrolled
   Keccak round (6,572 B). RAM does not grow.
 - **Not included:**
   - the APDU transfer: GET_CT returns 1,088 B, which takes about 0.1 s at 115 kbit/s

@@ -9,9 +9,9 @@ package org.pqc.mlkem;
  * reference layout: 7 layers of 128 butterflies.
  *
  * <p>V1 runs the butterflies in the natural order: group by group, with the zeta
- * read once per group. V2 runs them through an index permutation
- * {@code b = (start + i * stride) & 127} with a random start and a random odd
- * stride per layer (SC-08 shuffling). Butterflies inside one layer are
+ * read once per group. V2 also runs group by group, but visits the groups in a
+ * random affine order and the butterflies of each group in a second random affine
+ * order, both drawn per layer (SC-08 shuffling). Butterflies inside one layer are
  * independent, so the result is the same in both cases.
  */
 public final class Poly {
@@ -72,26 +72,39 @@ public final class Poly {
     public static short ntt(short[] a, short off, byte[] perm, short permOff) {
         short count = 0;
         if (Config.HARDENED && perm != null) {
-            // Butterfly b of a layer sits in group g = b >> log2(len), at j = off + 2 g len
-            // + (b & (len - 1)) = off + b + (b & (128 - len)). b walks the 128 butterflies
-            // from a random start with a random odd step, so each runs exactly once.
+            // SC-08: per layer, the groups run in a random affine order (random start,
+            // random odd step) and the butterflies of each group in a second random affine
+            // order. Each butterfly's slot in time is uniform over the 128 slots of the
+            // layer. The zeta is read once per group, and the address is base + c.
             short layer = 0;
             for (short len = 128; len >= 2; len = (short) (len >> 1)) {
-                short b = (short) (perm[(short) (permOff + 2 * layer)] & 0x7F);
-                short stride = (short) ((perm[(short) (permOff + 2 * layer + 1)] & 0x7F) | 1);
+                short r0 = (short) (perm[(short) (permOff + 2 * layer)] & 0x7F);
+                short r1 = (short) (perm[(short) (permOff + 2 * layer + 1)] & 0x7F);
                 short lenLog = log2(len);
-                short hi = (short) (128 - len);
-                short zoff = (short) (128 / len);
-                for (short i = 0; i < (short) 128; i++) {
-                    short j = (short) (off + b + (short) (b & hi));
-                    short jl = (short) (j + len);
-                    int p = ZETAS[(short) (zoff + (short) (b >> lenLog))] * a[jl];
-                    short t = (short) ((p - (short) (p * QINV) * Q) >> 16);
-                    short x = a[j];
-                    a[jl] = (short) (x - t);
-                    a[j] = (short) (x + t);
-                    b = (short) ((short) (b + stride) & 0x7F);
-                    count++;
+                short groups = (short) (128 >> lenLog);
+                short gmask = (short) (groups - 1);
+                short cmask = (short) (len - 1);
+                short g = (short) (r0 >> lenLog);
+                short gstep = (short) ((r1 >> lenLog) | 1);
+                short c0 = (short) (r0 & cmask);
+                short cstep = (short) ((r1 & cmask) | 1);
+                short shift = (short) (lenLog + 1);
+                for (short n = 0; n < groups; n++) {
+                    short zeta = ZETAS[(short) (groups + g)];
+                    short base = (short) (off + (short) (g << shift));
+                    short c = c0;
+                    for (short i = 0; i < len; i++) {
+                        short j = (short) (base + c);
+                        short jl = (short) (j + len);
+                        int p = zeta * a[jl];
+                        short t = (short) ((p - (short) (p * QINV) * Q) >> 16);
+                        short x = a[j];
+                        a[jl] = (short) (x - t);
+                        a[j] = (short) (x + t);
+                        c = (short) ((short) (c + cstep) & cmask);
+                        count++;
+                    }
+                    g = (short) ((short) (g + gstep) & gmask);
                 }
                 layer++;
             }
@@ -135,36 +148,50 @@ public final class Poly {
             // order below: the bounds hold layer by layer, whatever the order inside a layer.
             short layer = 0;
             for (short len = 2; len <= 128; len = (short) (len << 1)) {
-                short b = (short) (perm[(short) (permOff + 2 * layer)] & 0x7F);
-                short stride = (short) ((perm[(short) (permOff + 2 * layer + 1)] & 0x7F) | 1);
+                short r0 = (short) (perm[(short) (permOff + 2 * layer)] & 0x7F);
+                short r1 = (short) (perm[(short) (permOff + 2 * layer + 1)] & 0x7F);
                 short lenLog = log2(len);
-                short hi = (short) (128 - len);
-                short zbase = (short) ((short) (256 / len) - 1);
-                if (len == 8 || len == 64) {
-                    for (short i = 0; i < (short) 128; i++) {
-                        short j = (short) (off + b + (short) (b & hi));
-                        short jl = (short) (j + len);
-                        short t = a[j];
-                        short u = a[jl];
-                        short x = (short) (t + u);
-                        a[j] = (short) (x - (short) ((BARRETT_V * x + (1 << 25)) >> 26) * Q);
-                        int p = ZETAS[(short) (zbase - (short) (b >> lenLog))] * (short) (u - t);
-                        a[jl] = (short) ((p - (short) (p * QINV) * Q) >> 16);
-                        b = (short) ((short) (b + stride) & 0x7F);
-                        count++;
+                short groups = (short) (128 >> lenLog);
+                short gmask = (short) (groups - 1);
+                short cmask = (short) (len - 1);
+                short g = (short) (r0 >> lenLog);
+                short gstep = (short) ((r1 >> lenLog) | 1);
+                short c0 = (short) (r0 & cmask);
+                short cstep = (short) ((r1 & cmask) | 1);
+                short shift = (short) (lenLog + 1);
+                short zbase = (short) ((short) (groups << 1) - 1);
+                boolean reduce = len == 8 || len == 64;
+                for (short n = 0; n < groups; n++) {
+                    short zeta = ZETAS[(short) (zbase - g)];
+                    short base = (short) (off + (short) (g << shift));
+                    short c = c0;
+                    if (reduce) {
+                        for (short i = 0; i < len; i++) {
+                            short j = (short) (base + c);
+                            short jl = (short) (j + len);
+                            short t = a[j];
+                            short u = a[jl];
+                            short x = (short) (t + u);
+                            a[j] = (short) (x - (short) ((BARRETT_V * x + (1 << 25)) >> 26) * Q);
+                            int p = zeta * (short) (u - t);
+                            a[jl] = (short) ((p - (short) (p * QINV) * Q) >> 16);
+                            c = (short) ((short) (c + cstep) & cmask);
+                            count++;
+                        }
+                    } else {
+                        for (short i = 0; i < len; i++) {
+                            short j = (short) (base + c);
+                            short jl = (short) (j + len);
+                            short t = a[j];
+                            short u = a[jl];
+                            a[j] = (short) (t + u);
+                            int p = zeta * (short) (u - t);
+                            a[jl] = (short) ((p - (short) (p * QINV) * Q) >> 16);
+                            c = (short) ((short) (c + cstep) & cmask);
+                            count++;
+                        }
                     }
-                } else {
-                    for (short i = 0; i < (short) 128; i++) {
-                        short j = (short) (off + b + (short) (b & hi));
-                        short jl = (short) (j + len);
-                        short t = a[j];
-                        short u = a[jl];
-                        a[j] = (short) (t + u);
-                        int p = ZETAS[(short) (zbase - (short) (b >> lenLog))] * (short) (u - t);
-                        a[jl] = (short) ((p - (short) (p * QINV) * Q) >> 16);
-                        b = (short) ((short) (b + stride) & 0x7F);
-                        count++;
-                    }
+                    g = (short) ((short) (g + gstep) & gmask);
                 }
                 layer++;
             }

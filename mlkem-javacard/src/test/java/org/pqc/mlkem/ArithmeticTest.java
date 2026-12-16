@@ -69,6 +69,38 @@ class ArithmeticTest {
         }
     }
 
+    /**
+     * Every pair of random bytes per layer gives a valid order: each of the 896
+     * butterflies runs exactly once, and the result equals the natural order,
+     * for the forward and the inverse transform.
+     */
+    @Test
+    void shuffledNttIsExactForEveryRandomPair() {
+        Random r = new Random(6);
+        short[] in = new short[256];
+        for (int i = 0; i < 256; i++) {
+            in[i] = (short) r.nextInt(Q);
+        }
+        short[] fwd = in.clone();
+        Poly.ntt(fwd, (short) 0, null, (short) 0);
+        short[] inv = fwd.clone();
+        Poly.invNtt(inv, (short) 0, null, (short) 0);
+        byte[] perm = new byte[14];
+        for (int r0 = 0; r0 < 256; r0++) {
+            for (int r1 = 0; r1 < 256; r1++) {
+                for (int l = 0; l < 7; l++) {
+                    perm[2 * l] = (byte) r0;
+                    perm[2 * l + 1] = (byte) r1;
+                }
+                short[] a = in.clone();
+                assertEquals(896, Poly.ntt(a, (short) 0, perm, (short) 0));
+                assertArrayEquals(fwd, a, "ntt r0=" + r0 + " r1=" + r1);
+                assertEquals(896, Poly.invNtt(a, (short) 0, perm, (short) 0));
+                assertArrayEquals(inv, a, "invNtt r0=" + r0 + " r1=" + r1);
+            }
+        }
+    }
+
     @Test
     void compressMatchesDefinitionForEveryValue() {
         for (int d : new int[] { 1, 4, 10 }) {
