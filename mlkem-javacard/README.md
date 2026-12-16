@@ -59,9 +59,27 @@ in its own class loader (`src/oracle`).
 | V1 | `F0504F53544D4C4B454D` | `F0504F53544D4C4B454D01` | 1.0 | `build/cap/mlkem-v1.cap` (+ `.sha256`) |
 | V2 | `F0504F53544D4C4B454D` | `F0504F53544D4C4B454D01` | 2.0 | `build/cap/mlkem-v2.cap` (+ `.sha256`) |
 
+Measured code size, as loaded on the card (CAP components without the Descriptor),
+SDK 3.2 converter, `-target 3.0.5 -i`; both CAPs pass the off-card verifier:
+
+| Component | V1 | V2 | Δ |
+|---|---|---|---|
+| Method (bytecode) | 5,727 B | 6,428 B | +701 B |
+| ConstantPool | 525 B | 581 B | +56 B |
+| RefLocation | 571 B | 658 B | +87 B |
+| StaticField (NTT and Keccak tables) | 545 B | 545 B | 0 |
+| Header, Directory, Import, Applet, Class | 236 B | 236 B | 0 |
+| **Loaded code** | **7,604 B** | **8,448 B** | **+844 B (+11 %)** |
+
+The `.cap` files themselves are larger (about 45 KB) because they also carry the class
+files and the Descriptor component, which GlobalPlatformPro does not send to the card.
+V1 still contains the V2-only helper methods (see above). On top of the code, an
+installed instance holds about 5.9 KB of persistent data (ek, Â, H(ek), checksums).
+
 The SDK comes from `-PjcHome=<kit dir>` or `$JC_HOME`; otherwise the build fetches
 `jc320v25.1_kit` once, at a pinned commit, from github.com/martinpaljak/oracle_javacard_sdks
-into `.jcsdk/`. The converter needs JDK 17 or later. The card must support `int`.
+into `.jcsdk/`. The converter needs JDK 17 or later. The card must support `int`
+(the converter warns: "This package requires int support").
 
 The two builds share one package AID: install one or the other on a card, not both.
 The AIDs use a proprietary RID (`F0...`); register your own RID before production.
@@ -150,8 +168,6 @@ Design document, countermeasure catalogue and both slide decks: see [`docs/`](do
 
 - **Not measured on a card.** jCardSim runs on a JVM: no timing, RAM or side-channel
   figures can come from these tests. The KPI tables in the design doc are estimates.
-- **CAP conversion not yet run.** The `gradle cap` tasks are written but have not been
-  executed in this environment, so the CAP files and their sizes are still to be checked.
 - **Not tested on a card or through a real ISD.** The GP scripts and `card-test.sh` need a
   Java Card with `int` support and a PC/SC reader. Here, the host tool's flow is tested
   over the simulator, and the scripts in `--dry-run` mode and with ShellCheck.

@@ -170,7 +170,7 @@ tasks.register('jcExports', Copy) {
 def capTasks(String v, String pkgVersion) {
     def V = v.toUpperCase()
     def classes = sourceSets[v].output.classesDirs
-    def outDir = layout.buildDirectory.dir("cap/${v}")
+    def outDir = layout.buildDirectory.dir("cap-work/${v}")
     tasks.register("convert${V}", JavaExec) {
         description = "Converts the ${V} classes into a CAP file"
         group = 'javacard'
@@ -184,11 +184,18 @@ def capTasks(String v, String pkgVersion) {
             delete outDir
             args = ['-classdir', classes.singleFile.absolutePath,
                     '-d', outDir.get().asFile.absolutePath,
-                    '-target', jcTarget,                    // the int flag is set from the code
+                    '-target', jcTarget,
+                    '-i',                                   // 32-bit int support (Keccak, NTT)
                     '-nobanner',
                     '-out', 'CAP', 'EXP', 'JCA',
                     '-applet', colonAid(appletAid), "${pkgName}.MLKEMApplet",
                     pkgName, colonAid(pkgAid), pkgVersion]
+        }
+        // the converter exits 0 even when it reports errors: no CAP file means it failed
+        doLast {
+            if (fileTree(outDir).include('**/*.cap').isEmpty()) {
+                throw new GradleException("convert${V}: the converter produced no CAP file (see its errors above)")
+            }
         }
     }
     tasks.register("verifyCap${V}", JavaExec) {
