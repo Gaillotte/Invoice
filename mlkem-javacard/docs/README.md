@@ -11,6 +11,8 @@ versions are the claude.ai docs and decks; these copies do not update themselves
 | `countermeasure-catalogue.pdf` | Countermeasure catalogue for certification and lab evaluation (SC, FI, LG, SE IDs) |
 | `countermeasure-catalogue.md` | The same catalogue as Markdown |
 | `countermeasure-slides.pdf` | Slide deck of the catalogue, with the V1/V2/V2.1 split |
+| `profiling-and-optimisation.pdf` | V1 Encaps profiling report: where the time goes, the changes made and their measured gains |
+| `profiling-and-optimisation.md` | The same report as Markdown; its chart is not included |
 
 The countermeasure IDs used in the source code comments (for example `[FI-03]`) are
 the IDs defined in the catalogue.

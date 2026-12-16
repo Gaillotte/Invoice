@@ -260,7 +260,7 @@ Three hardening levels, on top of the Balanced profile (3,656 B RAM, 0.7–2.7 s
 | Level | Adds | Extra RAM | Encaps time | Meant for |
 | --- | --- | --- | --- | --- |
 | A: baseline | Constant time, K confinement, TRNG fail-closed, authenticated registration, wipes, hardened booleans, double checks | About 0 B | 0.7–2.7 s | EAL4+ with AVA\_VAN.3 or 4, national schemes |
-| B: hiding and fault checks | Level A plus shuffling of NTT, basemul and CBD; random delays; control-flow counters; r and e weight checks; Â and t̂ checksums | About 300–500 B (permutation tables, counters) | 0.9–3.5 s (+20–30 %) | EAL5+ or EAL6+ with AVA\_VAN.5, if the lab's single-trace attacks fail |
+| B: hiding and fault checks | Level A plus shuffling of NTT, basemul and CBD; random delays; control-flow counters; r and e weight checks; Â and t̂ checksums | About 300–500 B (permutation tables, counters) | 0.9–3.5 s (+20–30 %; +23 % measured) | EAL5+ or EAL6+ with AVA\_VAN.5, if the lab's single-trace attacks fail |
 | C: first-order masking | Level B plus arithmetic masking of r, e₁, e₂ and Boolean masking of m; masked CBD with B2A conversion; masked or native Keccak | About 1.5–2.5 KB (second shares) | 2–8 s (2.5–3×) | AVA\_VAN.5 when the lab breaks level B; needs a 6 KB RAM card |
 
 The practical path is to build level B, run TVLA and a single-trace profiling attack in house, and add level C only to the parts that still leak. Ask the platform vendor early whether native SHA3 and SHAKE are hardened: that removes the costliest part of level C.
@@ -269,11 +269,11 @@ The practical path is to build level B, run TVLA and a single-trace profiling at
 
 | Release | Hardening level | Transient RAM, Balanced: estimate, measured | Encaps time | Code: estimate, measured CAP |
 | --- | --- | --- | --- | --- |
-| V1 functional | Below A | 3,656 B; 3,905 B measured | 0.7–2.7 s | 11–18 KB; 6,805 B measured |
-| V2 secured | A + B | 4.0–4.2 KB; 4,069 B measured | 0.9–3.5 s | 14–23 KB; 8,376 B measured |
+| V1 functional | Below A | 3,656 B; 3,905 B measured | 0.7–2.7 s; 1.1–4.5 s measured | 11–18 KB; 13,310 B measured |
+| V2 secured | A + B | 4.0–4.2 KB; 4,069 B measured | 0.9–3.5 s; 1.4–5.6 s measured | 14–23 KB; 15,391 B measured |
 | V2.1 option | A + B + C | 5.5–6.2 KB; not built | 2–8 s | 17–28 KB; not built |
 
-The measured figures are the loaded code of the built CAP files (Oracle SDK 3.2 converter, target 3.0.5, both verified). V2’s countermeasures cost 1,571 B, or 23 % more code than V1. V1 holds none of the V2 code: a build check fails if any V1 class refers to the V2-only countermeasure class. Measured RAM is the transient memory the applet allocates in the jCardSim simulator. V2’s countermeasures add 164 B: 160 B of random bytes and 4 B of control-flow state. The worst-case Java Card stack adds about 0.4 KB in both builds. Encaps times are still design estimates.
+The measured figures are the loaded code of the built CAP files (Oracle SDK 3.2 converter, target 3.0.5, both verified). V2’s countermeasures cost 2,081 B, or 16 % more code than V1. Most of the code in both is the unrolled Keccak round that makes Encaps three times faster than the first build (6,805 B and 8,376 B then). V1 holds none of the V2 code: a build check fails if any V1 class refers to the V2-only countermeasure class. Measured RAM is the transient memory the applet allocates in the jCardSim simulator. V2’s countermeasures add 164 B: 160 B of random bytes and 4 B of control-flow state. The worst-case Java Card stack adds about 0.4 KB in both builds. Measured Encaps times come from the Java Card bytecodes the built applet executes in jCardSim (1.64 M for V1, at most 2.00 M for V2), weighted by bytecode class and converted at an assumed 0.5 to 2 M simple bytecodes per second. V2’s shuffling, delays and checks cost 23 %, inside the 20–30 % estimate. The card speed itself is still to be measured in Phase 0.
 
 ## Code review checklist
 

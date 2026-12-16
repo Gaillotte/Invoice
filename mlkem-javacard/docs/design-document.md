@@ -4,11 +4,13 @@ Dec 16, 2026 · @Yannick COURQUIN
 
 ## Executive summary
 
-The card performs only **ML-KEM-768 encapsulation** (FIPS 203 Encaps) toward one fixed peer public key, which is registered once at personalisation. KeyGen and Decaps run on the peer side, for example a server or HSM. A portable Java Card library for this is feasible, and it is smaller and faster than a full KEM implementation. It needs **about 1.7 to 4.5 KB of transient RAM**, **about 5.8 KB of NVM for the peer key** and **about 11 to 18 KB of code**. Expect **Encaps in about 0.7 to 2.7 s**, because the peer key and its expanded matrix Â are computed once and stored.
+The card performs only **ML-KEM-768 encapsulation** (FIPS 203 Encaps) toward one fixed peer public key, which is registered once at personalisation. KeyGen and Decaps run on the peer side, for example a server or HSM. A portable Java Card library for this is feasible, and it is smaller and faster than a full KEM implementation. It needs **about 1.7 to 4.5 KB of transient RAM**, **about 5.8 KB of NVM for the peer key** and **about 11 to 18 KB of code**. Encaps stays short because the peer key and its expanded matrix Â are computed once and stored: the built applet executes **1.64 M Java Card bytecodes per Encaps, an estimated 1.1 to 4.5 s** (2.2 s at 1 M simple bytecodes per second).
 
-Both builds are now implemented, and their CAP files measure well under the code estimate: **6.8 KB of loaded code for V1 and 8.4 KB for V2** (Oracle SDK 3.2 converter, target 3.0.5, both verified).
+Both builds are implemented and optimised. Their CAP files load **13.3 KB of code for V1 and 15.4 KB for V2** (Oracle SDK 3.2 converter, target 3.0.5, both verified), inside the code estimate. Most of the code is the unrolled Keccak round that makes Encaps three times faster.
 
 Measured in the jCardSim simulator, the applet allocates **3,905 B of transient RAM in V1 and 4,069 B in V2**. The worst-case Java Card stack, read from the CAP method headers, adds about 0.4 KB.
+
+Profiling the built V1 in jCardSim showed that Keccak took 60 % of an Encaps, mostly in helper-method calls. Six code changes cut the work from 6.66 M to 2.25 M weighted bytecodes: **3.0 times faster with no extra RAM**. V2 gained 2.4 times. The report Doc gives the details.
 
 Key decisions:
 
@@ -29,30 +31,47 @@ The work ships as two releases from one code base. **V1, functional**, runs Enca
 
 ## KPI at a glance
 
-With the default Balanced profile, the current estimates are **3.7 KB of RAM, about 25 KB of NVM in total, and 0.7 to 2.7 s per Encaps** on a Class A card. All figures are **design estimates, not measurements, except the rows marked measured**. Phase 0 replaces the time figures with measured values (gate G0), and gate G2 checks every KPI on the real card against the target column.
+With the default Balanced profile, the design estimates are **3.7 KB of RAM, about 25 KB of NVM in total, and 0.7 to 2.7 s per Encaps** on a Class A card. The rows marked measured come from the built applet:
 
-The table gives **V1** figures. V2 adds 350 to 500 B of RAM, 3 to 5 KB of code and 20 to 30 % Encaps time; its full KPIs are in the next section.
+- RAM from jCardSim;
+- code from the CAP files;
+- Encaps time from the measured bytecode count, at an assumed 0.5 to 2 M simple bytecodes per second.
+
+Phase 0 replaces the assumed speed with a measurement on the card (gate G0). Gate G2 checks every KPI on the real card against the target column.
+
+The table gives **V1** figures. V2 adds:
+
+- 350 to 500 B of RAM (164 B measured);
+- 3 to 5 KB of code (2.1 KB measured);
+- 20 to 30 % Encaps time (23 % measured).
+
+V2’s full KPIs are in the next section.
 
 | KPI | Low-RAM | Balanced (default) | Fast | Target at G2 |
 | --- | --- | --- | --- | --- |
 | Transient RAM workspace | 1,736 B | 3,656 B | 4,536 B | ≤ 4 KB (Balanced) |
 | Transient RAM, measured (V1 / V2) | not built | 3,905 B / 4,069 B | not built | ≤ 4 KB / ≤ 4.5 KB |
-| Java Card stack, measured worst case (V1 / V2) | not built | about 412 B / 416 B | not built | – |
+| Java Card stack, measured worst case (V1 / V2) | not built | about 396 B / 404 B | not built | – |
 | Card RAM required (incl. stack headroom) | 2 KB | 4 KB | 5 KB | – |
 | NVM for the fixed peer key | 5,840 B | 5,840 B | 5,840 B | ≤ 6 KB |
 | NVM for code (release CAP) | 11 to 18 KB | 11 to 18 KB | 11 to 18 KB | ≤ 20 KB |
+| NVM for code, measured (V1 / V2) | not built | 13,310 B / 15,391 B | not built | ≤ 20 KB |
 | NVM in total (code + key + instance) | about 25 KB | about 25 KB | about 25 KB | ≤ 32 KB |
 | Encaps time, software Keccak | 1.3 to 5.0 s | 0.7 to 2.7 s | 0.6 to 2.3 s | ≤ 3 s |
+| Encaps time, from measured bytecodes at 0.5 to 2 M/s (V1 / V2) | not built | 1.1 to 4.5 s / 1.4 to 5.6 s | not built | ≤ 3 s |
+| Java Card bytecodes per Encaps, measured (V1 / V2) | not built | 1.64 M / 2.00 M | not built | – |
 | Encaps time, vendor SHAKE | 0.7 to 2.4 s | 0.4 to 1.5 s | 0.4 to 1.3 s | ≤ 1.5 s |
 | Peer-key registration (one-off) | 1.8 to 6.2 s | 1.8 to 6.2 s | 1.8 to 6.2 s | ≤ 10 s |
+| Peer-key registration, from measured bytecodes at 1 M/s (V1 / V2) | not built | 4.8 s / 4.9 s | not built | ≤ 10 s |
 | Keccak permutations per Encaps | 17 | 8 | 8 | – |
 | Forward / inverse NTTs per Encaps | 12 / 4 | 3 / 4 | 3 / 4 | – |
 | APDUs per Encaps (short APDUs) | 1 command + 4 GET RESPONSE | same | same | – |
-| APDUs per Encaps (extended length) | 1 | 1 | 1 | – |
 
-**Measured code size.** The built V1 CAP loads 6,805 B of code and the V2 CAP 8,376 B. Code plus peer key comes to about 12.6 KB for V1 and 14.2 KB for V2, well inside the 20 KB code and 32 KB total targets. The breakdown is in the code-size section.
+**Measured code size.** The built V1 CAP loads 13,310 B of code and the V2 CAP 15,391 B, after the performance work (6,805 B and 8,376 B before it). Code plus peer key comes to about 19.1 KB for V1 and 21.3 KB for V2, inside the 20 KB code and 32 KB total targets. The breakdown is in the code-size section.
 
 **Measured RAM.** The built applet allocates 3,905 B of transient RAM in V1 and 4,069 B in V2, measured in jCardSim. V1 is 249 B over the 3,656 B estimate, mostly the applet’s own buffers; V2 stays inside its 4.5 KB target. The breakdown is in the memory prerequisites section.
+
+**Measured Encaps time.** The built V1 executes 1,635,717 Java Card bytecodes per Encaps, and V2 at most 1,999,281, counted in jCardSim and mapped onto the CAP. Weighted by bytecode class, that is 2.25 M and 2.77 M simple-bytecode units: 1.1 to 4.5 s for V1 and 1.4 to 5.6 s for V2, at 0.5 to 2 M units per second. At 1 M units per second or more, both meet the 3 s target. The performance section gives the breakdown.
 
 For comparison, a straight port of the reference C code would need about 15 KB of RAM. The memory-saving techniques section explains how the design gets this down to 3.7 KB.
 
@@ -81,15 +100,16 @@ The library ships in two versions from one code base. **V1** proves the algorith
 | --- | --- | --- | --- |
 | Transient RAM, Balanced | 3,656 B | 4.0–4.2 KB | 5.5–6.2 KB |
 | Transient RAM, measured | 3,905 B | 4,069 B | not built |
-| Java Card stack, measured worst case | about 412 B | about 416 B | not built |
+| Java Card stack, measured worst case | about 396 B | about 404 B | not built |
 | Transient RAM, Low-RAM | 1,736 B | 2.1–2.2 KB | 3.3–4.0 KB |
 | Transient RAM, Fast | 4,536 B | 4.9–5.0 KB | 6.4–7.0 KB |
 | Minimum card RAM, Balanced | 4 KB | 5 KB | 8 KB |
 | Peer-key data in NVM | 5,840 B | about 5,920 B (row checksums, state, attack counter) | about 5,920 B |
 | Code (CAP) | 11–18 KB | 14–23 KB | 17–28 KB |
-| Code (CAP), measured | 6,805 B | 8,376 B | not built |
+| Code (CAP), measured | 13,310 B | 15,391 B | not built |
 | Total NVM | about 25 KB | about 29 KB | about 34 KB |
 | Encaps, software Keccak | 0.7–2.7 s | 0.9–3.5 s | 2–8 s |
+| Encaps, from measured bytecodes at 0.5–2 M/s | 1.1–4.5 s | 1.4–5.6 s (+23 %) | not built |
 | Encaps, vendor SHAKE | 0.4–1.5 s | 0.5–2.0 s | 1.2–4.5 s |
 | Peer-key registration (once) | 1.8–6.2 s | 2.0–6.8 s | 2.0–6.8 s |
 
@@ -233,10 +253,12 @@ Keccak gets the most optimisation effort, because it takes the largest share of 
 | Bit-interleaved `int` (even and odd bits) | `int[50]` | 64-bit rotations become 32-bit rotations, with no carry between words | about 30 to 120 ms | Fast profile, once interleaving at absorb and squeeze has been measured as worth it |
 | 4 × `short` per lane | `short[100]` (200 B) | 4-limb shifts | about 100 to 300 ms | `short`-only cards |
 
+**Measured.** The built library uses the 4 × `short` layout with 16-bit operations only, so it runs on `short`-only cards too. A generator script (`scripts/gen-keccak.py`) writes the round as straight-line code: θ parities in 20 locals, accumulated during χ; ρ and π with constant rotations; χ fully unrolled. One permutation costs 117,195 weighted bytecode units (126,230 with absorb and squeeze), about 60 to 250 ms at 0.5 to 2 M units per second, four times less than the first loop-based version.
+
 Implementation rules:
 
 - Fully unroll ρ and π with constant offsets, and loop over rounds only. Hold the five θ column parities in local variables, not in an array. Compute χ row by row with 5 locals.
-- Keep the state in transient RAM with `CLEAR_ON_DESELECT`. Store the round constants (24 × 8 B) as a static `int[48]`.
+- Keep the state in transient RAM with `CLEAR_ON_DESELECT`. Store the round constants (24 × 8 B) as a static `short[96] (the 4 × short layout that is built)`.
 - Absorb and squeeze straight from or into caller byte arrays at an offset, so there is no copy into a block buffer.
 - One sponge instance (200 B) is enough, because Encaps never runs two hashes at the same time.
 
@@ -292,7 +314,7 @@ The card encapsulates to a single fixed peer key, so the design keeps one mode: 
 
 The card must offer at least **2 KB of transient RAM to the applet for Low-RAM, 4 KB for Balanced and 5 KB for Fast**. That covers the workspace plus about 300 B of headroom for the VM stack. It must also have **at least 26 KB of free NVM** for the code and the fixed peer key, with **32 KB recommended** so there is room for a debug build.
 
-The figures below are for V1. For V2, plan **5 KB of transient RAM** (Balanced, level B), **about 80 B more peer-key data** for checksums, life-cycle state and the attack counter, and **14 to 23 KB of code**, about 29 KB of NVM in total. The built V2 CAP measures 8,376 B of loaded code.
+The figures below are for V1. For V2, plan **5 KB of transient RAM** (Balanced, level B), **about 80 B more peer-key data** for checksums, life-cycle state and the attack counter, and **14 to 23 KB of code**, about 29 KB of NVM in total. The built V2 CAP measures 15,391 B of loaded code.
 
 **Transient RAM by workspace region (bytes, during Encaps).**
 
@@ -333,7 +355,7 @@ Registration at personalisation needs about 0.7 KB: ek is hashed and checked as 
 
 V1 uses 249 B more than the 3,656 B estimate. The applet’s own buffers (m and K, scratch, flags, session key) account for 209 B. The library workspace is 40 B larger, mainly because the SHAKE block has its own 168 B buffer instead of the APDU buffer.
 
-**Measured stack.** The worst case comes from the CAP’s method headers along the deepest call path: an Encaps down through SHAKE into the Keccak permutation, 11 frames deep. The frames take 346 B in V1 and 350 B in V2; `Keccak.permute` alone takes 118 B. With 6 B of VM overhead per frame, the total is about 412 B and 416 B. Native API code (SHA-256, AES, RNG) and the APDU buffer are not counted.
+**Measured stack.** The worst case comes from the CAP’s method headers along the deepest call path: an Encaps down through SHAKE into the Keccak permutation, 8 frames deep now that the small helpers are inlined. The frames take 348 B in V1 and 356 B in V2. `Keccak.permute` alone takes 200 B, because the unrolled round keeps its 94 values in locals instead of a RAM array. With 6 B of VM overhead per frame, the total is about 396 B and 404 B, slightly less than before the optimisation (412 B and 416 B over 11 frames). Native API code (SHA-256, AES, RNG) and the APDU buffer are not counted.
 
 The transient total is what `getAvailableMemory(MEMORY_TYPE_TRANSIENT_DESELECT)` must return at install. On most cards the Java stack is a separate area. If a card counts it against the same memory, V1 needs about 4.3 KB, above the 4 KB card minimum in the table above, and V2 about 4.5 KB.
 
@@ -363,34 +385,36 @@ If NVM is tight, store Â packed (3,456 B, total 4,688 B) at a cost of about 50 
 
 **Total NVM to plan for:** code (up to 18 KB), the peer key (5.8 KB) and about 1 KB of instance overhead come to about 25 KB, or about 30 KB for a debug build.
 
-**Measured code size.** The implementation in the repository builds both CAP files with the Oracle SDK 3.2 converter (target 3.0.5, 32-bit int support), and both pass the off-card verifier. The loaded code is well below the low end of the estimate above (11 KB for V1).
+**Measured code size.** The implementation in the repository builds both CAP files with the Oracle SDK 3.2 converter (target 3.0.5, 32-bit int support), and both pass the off-card verifier. The loaded code is inside the estimate above. The unrolled Keccak round (6.6 KB of bytecode) is most of the growth from the first build (6,805 B and 8,376 B) and buys a threefold speed-up.
 
 | CAP component, as loaded | V1 | V2 | V2 − V1 |
 | --- | --- | --- | --- |
-| Method (bytecode) | 5,054 B | 6,401 B | +1,347 B |
-| Constant pool | 497 B | 561 B | +64 B |
-| Reference locations | 485 B | 635 B | +150 B |
-| Static fields (NTT and Keccak tables) | 545 B | 545 B | 0 |
+| Method (bytecode) | 11,741 B | 13,569 B | +1,828 B |
+| Constant pool | 421 B | 505 B | +84 B |
+| Reference locations | 436 B | 595 B | +159 B |
+| Static fields (NTT and Keccak tables) | 488 B | 488 B | 0 |
 | Header, directory, import, applet, class | 224 B | 234 B | +10 B |
-| **Loaded code** | **6,805 B** | **8,376 B** | **+1,571 B (+23 %)** |
+| **Loaded code** | **13,310 B** | **15,391 B** | **+2,081 B (+16 %)** |
 
-The Descriptor component and the class files stay off the card, so the .cap files themselves are larger (39.7 KB and 47.1 KB). V1 contains no V2 code: every V2 helper lives in a class that only the V2 build implements, and a build check fails if any V1 class refers to it. The peer key adds 5,824 B for V1 and 5,872 B for V2 (with 48 B of matrix checksums).
+The Descriptor component and the class files stay off the card, so the .cap files themselves are larger (55 KB and 64 KB). V1 contains no V2 code: every V2 helper lives in a class that only the V2 build implements, and a build check fails if any V1 class refers to it. The peer key adds 5,824 B for V1 and 5,872 B for V2 (with 48 B of matrix checksums).
 
 ## Expected performance
 
-On a Class A card with the `int` backend and no native SHAKE, expect **Encaps in about 0.7 to 2.7 s with the fixed, cached peer key** in the Balanced profile. These figures come from the operation counts above and the unit costs below. They are engineering estimates with a spread of about 3×, and Phase 0 replaces them with measurements.
+On a Class A card with no native SHAKE, the design estimate was **Encaps in about 0.7 to 2.7 s with the fixed, cached peer key** in the Balanced profile, from the operation counts above and the unit costs below. The built V1 now gives a firmer figure: **1,635,717 Java Card bytecodes per Encaps, 2.25 M weighted units, so 1.1 to 4.5 s at 0.5 to 2 M units per second** (2.2 s at 1 M). The assumed speed has a spread of 4×, and Phase 0 replaces it with a measurement on the card.
 
-These are V1 timings. V2 at level B adds shuffling, random delays and checks, for **0.9 to 3.5 s** per Encaps in the Balanced profile (0.5 to 2.0 s with vendor SHAKE). The optional V2.1 masking takes 2 to 8 s.
+These are V1 timings. V2 at level B adds shuffling, random delays and checks. Measured, it executes at most 1,999,281 bytecodes, 2.77 M units: **1.4 to 5.6 s, 23 % more than V1** (estimate: 0.9 to 3.5 s, or 0.5 to 2.0 s with vendor SHAKE). The optional V2.1 masking takes 2 to 8 s.
+
+**Where the V1 time goes (measured).** Keccak 45 %, NTT and inverse NTT 27 %, row products 15 %, compression 7 %, CBD 3 %. Profiling the first build showed Keccak at 60 % and method calls at 22 % of the work; six changes cut Encaps from 6.66 M to 2.25 M units with the same RAM. The profiling report has the details.
 
 **Unit costs assumed (Class A card, `int` backend).**
 
-| Kernel | Estimated time |
-| --- | --- |
-| Keccak-f\[1600\], software | 40 to 150 ms |
-| Forward or inverse NTT (1 poly) | 30 to 100 ms |
-| Base multiply-accumulate (1 poly) | 15 to 50 ms |
-| Compress, decode or encode (1 poly) | 5 to 15 ms |
-| NVM write | 10 to 40 ms per KB |
+| Kernel | Estimated time | Built V1, measured units (time at 0.5–2 M/s) |
+| --- | --- | --- |
+| Keccak-f\[1600\], software | 40 to 150 ms | 117,195 (59 to 234 ms) |
+| Forward or inverse NTT (1 poly) | 30 to 100 ms | about 82,000 / 90,000 (41 to 180 ms) |
+| Base multiply-accumulate (1 poly) | 15 to 50 ms | about 27,600 per row term (14 to 55 ms) |
+| Compress, decode or encode (1 poly) | 5 to 15 ms | about 14,000 to 18,000 (7 to 36 ms) |
+| NVM write | 10 to 40 ms per KB | not measured |
 
 **Estimated Encaps time.**
 
@@ -400,7 +424,7 @@ These are V1 timings. V2 at level B adds shuffling, random delays and checks, fo
 | Fixed peer, Â cached packed (tight NVM) | 1.4 to 5.1 s | 0.8 to 2.8 s | 0.7 to 2.4 s |
 | Fixed peer, Â cached unpacked, vendor SHAKE | 0.7 to 2.4 s | 0.4 to 1.5 s | 0.4 to 1.3 s |
 
-- Registering the peer key at personalisation is a one-off cost of about 1.8 to 6.2 s: 39 permutations, the modulus check and 5.8 KB of NVM writes.
+- Registering the peer key at personalisation is a one-off cost of about 1.8 to 6.2 s: 39 permutations, the modulus check and 5.8 KB of NVM writes. The built applet measures 4.8 s at 1 M units per second (V2: 4.9 s), NVM writes excluded.
 - The `short`-only backend (Class C) multiplies arithmetic time by about 3 and Keccak time by about 2, which gives 5 to 20 s per Encaps.
 - Native SHA3-512 without SHAKE saves only the G permutation, about 40 to 150 ms. With H(ek) and Â precomputed, the 7 SHAKE256 noise permutations are what remains.
 - For contactless use (ISO 14443), the platform sends S(WTX) automatically. Above about 2 s the user experience suffers, so a contactless deployment that needs under 1.5 s every time should pick a card with native SHAKE.
@@ -416,7 +440,7 @@ An encapsulate-only card holds no long-term secret, so its two critical assets a
 | Weak or repeated m | m from `RandomData.ALG_TRNG`; call result not checked | Same source, result checked, m not constant, RNG self-test at install; Encaps fails closed | SE-05, SE-10 | `MLKEM.encaps` |
 | Timing from branches on secrets | No `if`, `switch`, `?:` or loop bound on m, r, e₁, e₂ or K; Decompress₁(m) and selections use masks (built into the kernels) | Same, plus a static checker in the build and constant-time compares | SC-02, SC-03, SC-04, SC-05 | Everywhere |
 | Timing from division | No `/` or `%` on secrets; multiply-shift compression (built into the kernels) | Same | SC-02 | `Codec.compress` |
-| Single-trace SPA on m encoding, CBD of r and NTT of r | None | Random shuffling of butterflies, coefficients, the three rᵢ and the 8 bits per byte of m; random delays. Costs 20 to 30 % | SC-08, SC-09, SC-10 | `Config.HARDENED`, `Ntt`, `Sampler` |
+| Single-trace SPA on m encoding, CBD of r and NTT of r | None | Random shuffling of butterflies, coefficients, the three rᵢ and the 8 bits per byte of m; random delays. Costs 23 % (measured) | SC-08, SC-09, SC-10 | `Config.HARDENED`, `Ntt`, `Sampler` |
 | Fault that skips noise or zeroes r (the ciphertext could then reveal m) | None | Control-flow counter over sampling and NTT loops; check that r̂ and e are not all zero; output released only after the checks | FI-03, FI-04, FI-10 | `MLKEM`, `Ntt`, `Sampler` |
 | Malformed or corrupted peer key | ek modulus and length check at registration | Same, plus checksums per row of Â and over t̂, checked once per session | FI-06, SE-09 | `Codec`, `PeerKeyStore` |
 | Skipped security checks | Single checks | Hardened booleans, double inverted checks, default-deny results, attack counter | FI-01, FI-02, FI-07, FI-09 | Applet, `Sec` |
@@ -541,7 +565,7 @@ The largest risks are Keccak performance on the chosen card and the trust placed
 
 | Risk | Likelihood | Impact | Mitigation |
 | --- | --- | --- | --- |
-| Software Keccak slower than estimated | Medium | Encaps over 3 s even with a cached key | Measure in Phase 0. Fast profile, bit-interleaved core, or a vendor SHAKE. Fall back to a vendor ML-KEM API |
+| Software Keccak slower than estimated | Medium | Encaps over 3 s even with a cached key | Measure in Phase 0. The built core is already unrolled: 117,195 units per permutation, 45 % of Encaps. Then a vendor SHAKE. Fall back to a vendor ML-KEM API |
 | Peer key substituted at registration | Low with SCP03 | Every session key exposed | Registration only under SCP03 or with an issuer signature. Slot locking after personalisation |
 | Weak platform RNG | Low | m predictable, so K predictable | Approved TRNG or DRBG only, self-test at startup, fail closed |
 | Target card lacks `int` or has under 4 KB RAM | Medium | 3× slower, or Low-RAM only | Choose the card early. The `ShortLimb` backend and Low-RAM profile are already designed |
