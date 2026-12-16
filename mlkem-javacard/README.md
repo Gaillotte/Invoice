@@ -31,6 +31,7 @@ Gradle 8 and JDK 17+:
 ```
 gradle testV1 testV2      # both test suites in jCardSim
 gradle cap                # build/cap/mlkem-v1.cap and mlkem-v2.cap, verified off card
+gradle stack              # worst-case Java Card stack of both CAPs (build/reports/ram/)
 gradle assemble           # the CAP files, build/libs/mlkem-host.jar and the class jars
 ```
 
@@ -43,13 +44,13 @@ Test reports: `build/reports/tests/testV1/` and `build/reports/tests/testV2/`.
 | `EncapsTest` | 25 NIST ACVP Encaps vectors, 10 ACVP key checks, 60 runs against BouncyCastle 1.87 (c and K) and BC decapsulation |
 | `AppletTest` | APDU flows in jCardSim: registration, ENCAPS, GET_CT, host decapsulation with BC, AES channel; length and P1P2 checks; V1 ACVP vector via `ENCAPS_DET`/`GET_K`; V2 HMAC refusal, `LOCK`, missing debug commands, NVM fault on Â → 6FA0, attack counter, termination |
 | `CountermeasureTest` | Faults on Â, t̂ and the checksums: V2 throws 6FA0 and keeps the output gate closed; V1 silently gives a wrong ciphertext; randomisation never changes the result; control-flow counter value |
-
 | `HostFlowTest` | The host tool's flow (`perso`, then `check`: Encaps on the card, Decaps on the host, AES channel) over the simulator; wrong peer key detected; V2 perso with a wrong issuer key refused (6982) |
+| `RamUsageTest` | Transient RAM and NVM allocated at install, read from jCardSim and named per field; no allocation during three full sessions; RAM within the V1 (4 KB) or V2 (4.5 KB) target. Writes `build/reports/ram/ram-v*.txt` |
 
 `AppletTest` also installs V2 with the issuer key wrapped in a `C9` TLV, as some cards
 pass the GlobalPlatform install parameters.
 
-Current result: **testV1 65 tests, 0 failed (10 V2-only skipped); testV2 65 tests, 0 failed (1 V1-only skipped).**
+Current result: **testV1 66 tests, 0 failed (10 V2-only skipped); testV2 66 tests, 0 failed (1 V1-only skipped).**
 
 BouncyCastle is the reference oracle. jCardSim bundles an old BC, so the oracle runs
 in its own class loader (`src/oracle`).
@@ -88,6 +89,39 @@ into `.jcsdk/`. The converter needs JDK 17 or later. The card must support `int`
 
 The two builds share one package AID: install one or the other on a card, not both.
 The AIDs use a proprietary RID (`F0...`); register your own RID before production.
+
+## RAM usage
+
+Measured with `gradle testV1 testV2` (RamUsageTest, report in `build/reports/ram/ram-v*.txt`)
+and `gradle stack` (`scripts/cap-stack.py`, report in `build/reports/ram/stack-v*.txt`):
+
+| | V1 | V2 |
+|---|---|---|
+| Transient arrays, clear on deselect | 3,889 B | 4,053 B |
+| Session key (AES-128, transient) | 16 B | 16 B |
+| **Transient RAM allocated by the applet** | **3,905 B** | **4,069 B** |
+| Java Card stack, worst case (frames only) | 346 B, 11 frames | 350 B, 11 frames |
+| Stack with 6 B VM overhead per frame | about 412 B | about 416 B |
+| **Transient RAM + stack** | **about 4.3 KB** | **about 4.5 KB** |
+
+- **Transient RAM** is read from jCardSim: it records every transient array, and the test
+  names each one through the applet's fields. V2 adds `rnd` (160 B of random bytes drawn per Encaps for
+  the countermeasures: shuffled order, delays, randomised loops) and the 4 B control-flow and output-gate state. The test
+  also checks that three full sessions allocate nothing more [LG-13], and fails if V1 passes
+  4 KB or V2 passes 4.5 KB.
+- **Stack** comes from the converted CAP: each method header gives the words the card's VM
+  reserves (arguments, locals, operand stack). The script follows the call graph from
+  `process()` to the deepest path, which is an Encaps through SHAKE into the Keccak
+  permutation (`Keccak.permute` alone takes 118 B). The per-frame overhead depends on
+  the VM; native API code (SHA-256, AES, RNG) is not counted.
+- Compared with the design estimate for the Balanced profile (3,656 B), V1 uses 249 B more:
+  209 B are the applet's own buffers (m and K 64 B, KDF/HMAC scratch 128 B, flags 1 B,
+  session key 16 B), which the estimate left out, and 40 B are in the library workspace.
+- Not included: the APDU buffer and per-object headers, which the platform owns. On most
+  cards the Java stack is a separate area and does not count against
+  `getAvailableMemory(MEMORY_TYPE_TRANSIENT_DESELECT)`; the transient figure is what that
+  call must return at install.
+- NVM data, for comparison: 5,824 B (V1) and 5,872 B plus a 32 B issuer key (V2).
 
 ## Loading through the ISD (GlobalPlatform)
 

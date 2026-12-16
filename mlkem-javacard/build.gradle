@@ -236,6 +236,43 @@ def capTasks(String v, String pkgVersion) {
             }
         }
     }
+    // same conversion with a Debug component (method names), read by scripts/cap-stack.py
+    def dbgDir = layout.buildDirectory.dir("cap-debug/${v}")
+    tasks.register("convertDebug${V}", JavaExec) {
+        description = "Converts the ${V} classes with debug information, for the stack analysis"
+        group = 'javacard'
+        dependsOn "stageClasses${V}", 'fetchJcSdk'
+        inputs.files classes
+        outputs.dir dbgDir
+        classpath = files({ ['tools.jar', 'json.jar', 'jctasks_tools.jar', 'commons-cli-1.9.0.jar']
+                .collect { new File(sdkRoot, "lib/${it}") } })
+        mainClass = 'com.sun.javacard.converter.Main'
+        doFirst {
+            delete dbgDir
+            args = ['-classdir', classes.singleFile.absolutePath,
+                    '-d', dbgDir.get().asFile.absolutePath,
+                    '-target', jcTarget, '-i', '-debug', '-nobanner', '-out', 'CAP',
+                    '-applet', colonAid(appletAid), "${pkgName}.MLKEMApplet",
+                    pkgName, colonAid(pkgAid), pkgVersion]
+        }
+        doLast {
+            if (fileTree(dbgDir).include('**/*.cap').isEmpty()) {
+                throw new GradleException("convertDebug${V}: the converter produced no CAP file")
+            }
+        }
+    }
+    tasks.register("stack${V}", Exec) {
+        description = "Worst-case Java Card stack of ${V}, from the CAP method headers"
+        group = 'javacard'
+        dependsOn "convertDebug${V}"
+        doFirst {
+            def cap = fileTree(dbgDir).include('**/*.cap').singleFile
+            def report = layout.buildDirectory.file("reports/ram/stack-${v}.txt").get().asFile
+            report.parentFile.mkdirs()
+            commandLine 'python3', "${rootDir}/scripts/cap-stack.py", cap.absolutePath,
+                    stage.get().asFile.absolutePath, report.absolutePath
+        }
+    }
     tasks.register("verifyCap${V}", JavaExec) {
         description = "Runs the Oracle off-card verifier on the ${V} CAP [LG-11]"
         group = 'javacard'
@@ -271,4 +308,10 @@ tasks.register('cap') {
     description = 'Builds and verifies the V1 and V2 CAP files'
     group = 'javacard'
     dependsOn 'capV1', 'capV2'
+}
+
+tasks.register('stack') {
+    description = 'Worst-case Java Card stack of V1 and V2 (build/reports/ram/stack-*.txt)'
+    group = 'javacard'
+    dependsOn 'stackV1', 'stackV2'
 }
