@@ -275,27 +275,41 @@ def main():
             k = klass(OPS[c][0])
             jc[(key, line)][k] += 1
 
-    # class-file counts per (method, line)
+    # class-file counts per (method, line), and per (method, line, context)
     with open(tsv) as f:
         head = f.readline().rstrip('\n').split('\t')
-        cols = head[3:]
+        cols = head[5:]
         static = defaultdict(int)
         executed = defaultdict(lambda: [0] * len(cols))
+        by_ctx = defaultdict(lambda: [0] * len(cols))
+        targets = defaultdict(list)     # (method, line) -> methods called on that line
         api = {}
         entries = {}
+        first_site = {}
+        site = -1
         for row in f:
             p = row.rstrip('\n').split('\t')
-            vals = [int(x) for x in p[3:]]
+            vals = [int(x) for x in p[5:]]
             if p[0] == 'api':
                 api[p[2]] = vals
                 continue
-            if p[0] not in entries:
-                entries[p[0]] = vals   # a method's first instruction runs once per call
+            if p[4] == '-':             # each instruction's first row: context 0
+                site += 1
+                k = (p[0], int(p[1]))
+                static[k] += 1
+                if p[3] and p[3] not in targets[k]:
+                    targets[k].append(p[3])
+                first_site.setdefault(p[0], site)
+            if first_site[p[0]] == site:  # a method's first instruction runs once per call
+                e = entries.setdefault(p[0], [0] * len(cols))
+                for i, v in enumerate(vals):
+                    e[i] += v
             k = (p[0], int(p[1]))
-            static[k] += 1
             ex = executed[k]
+            cx = by_ctx[(p[0], int(p[1]), p[4])]
             for i, v in enumerate(vals):
                 ex[i] += v
+                cx[i] += v
 
     unmatched = [0] * len(cols)
     javac_total = [0] * len(cols)
@@ -315,9 +329,13 @@ def main():
                 cls_count[c] += mean * n
                 grp_units[group(k[0])] += mean * n * WEIGHT[c]
         units = sum(cls_count[c] * WEIGHT[c] for c in cls_count)
+        meth_units = defaultdict(float)
+        for k, ex in executed.items():
+            if ex[ci] and k in jc:
+                meth_units[k[0]] += ex[ci] / static[k] * sum(n * WEIGHT[c] for c, n in jc[k].items())
         nat_lo = sum(api[a][ci] * NATIVE_US.get(a, NATIVE_DEFAULT)[0] for a in api) / 1e6
         nat_hi = sum(api[a][ci] * NATIVE_US.get(a, NATIVE_DEFAULT)[1] for a in api) / 1e6
-        per_col.append(dict(units=units, cls=cls_count, grp=grp_units,
+        per_col.append(dict(units=units, cls=cls_count, grp=grp_units, meth=meth_units,
                             jc=sum(cls_count.values()), nat=(nat_lo, nat_hi)))
 
     enc = [i for i, c in enumerate(cols) if c.startswith('encaps')]
@@ -355,6 +373,12 @@ def main():
     for g, u in sorted(c['grp'].items(), key=lambda x: -x[1]):
         w('  %-26s %12.0f  %5.1f %%' % (g, u, 100 * u / c['units']))
     w('')
+    w('Top methods (slowest run): units in the method itself, calls, units per call')
+    for m, u in sorted(c['meth'].items(), key=lambda t: -t[1])[:16]:
+        n = entries.get(m, [0] * len(cols))[mean_col]
+        w('  %-44s %10.0f  %5.1f %%  %7d calls  %8.0f' % (m.split('(')[0], u, 100 * u / c['units'], n,
+                                                         u / n if n else 0))
+    w('')
     calls = c['cls'].get('invoke', 0) * WEIGHT['invoke'] + c['cls'].get('return', 0) * WEIGHT['return']
     w('Method calls (invoke + return): %.0f units, %.1f %% of the total' % (calls, 100 * calls / c['units']))
     perms = entries.get('Keccak.permute()V', [0] * len(cols))[mean_col]
@@ -366,6 +390,24 @@ def main():
     if ntts:
         w('NTT: %d forward or inverse transforms, %.0f units each (Poly arithmetic not included)'
           % (ntts, c['grp']['NTT and inverse NTT'] / ntts))
+    w('')
+    # phases: the line of MLKEM768.encaps or MLKEMApplet.encaps that was running
+    phase = defaultdict(float)
+    for (m, l, x), ex in by_ctx.items():
+        if ex[mean_col] == 0 or (m, l) not in jc:
+            continue
+        mean = ex[mean_col] / static[(m, l)]
+        phase[x] += mean * sum(n * WEIGHT[c] for c, n in jc[(m, l)].items())
+    w('Encaps by call site (slowest run): the Encaps line running, what it calls, units')
+    for x, u in sorted(phase.items(), key=lambda t: t[0]):
+        if x == '-':
+            name, what = 'outside Encaps', ''
+        else:
+            pm, pl = x.split(':')
+            key = next((k for k in static if k[0].startswith(pm + '(') and k[1] == int(pl)), None)
+            what = ', '.join(t for t in targets.get(key, []) if not t.startswith('Config'))
+            name = x
+        w('  %-24s %-48s %10.0f  %5.1f %%' % (name, what[:48], u, 100 * u / c['units']))
     w('')
     w('Native API calls in one ENCAPS command (assumed cost per call)')
     for a in sorted(api):

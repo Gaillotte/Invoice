@@ -124,6 +124,7 @@ tasks.register('profAgentJar', Jar) {
         description = "Counts the bytecodes one Encaps executes in the ${V} build"
         group = 'javacard'
         dependsOn 'profAgentJar'
+        inputs.files tasks.profAgentJar.outputs.files
         filter { includeTestsMatching '*EncapsTimeTest' }
         jvmArgumentProviders.add({ ["-javaagent:${tasks.profAgentJar.archiveFile.get().asFile}".toString()] } as CommandLineArgumentProvider)
         systemProperty 'prof.out', tsv.get().asFile.absolutePath

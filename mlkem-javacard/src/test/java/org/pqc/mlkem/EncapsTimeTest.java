@@ -72,6 +72,8 @@ class EncapsTimeTest {
             assertEquals(0x9000, r.sw());
             assertArrayEquals(plain, CardSim.hostDecrypt(k, r.data()));
         }
+        // a card class the agent could not instrument would leave its bytecodes uncounted
+        assertEquals(List.of(), prof.getField("failed").get(null), "classes not instrumented");
         String out = System.getProperty("prof.out", "build/reports/time/prof-v" + TestSupport.version() + ".tsv");
         write.invoke(null, out, names, cols);
     }

@@ -8,11 +8,11 @@ package org.pqc.mlkem;
  * remainder ever touches a secret value. The NTT follows the FIPS 203 / Kyber
  * reference layout: 7 layers of 128 butterflies.
  *
- * <p>Every butterfly loop runs through an index permutation
- * {@code b = (start + i * stride) & 127}. V1 calls it with start 0 and stride 1,
- * the natural order. V2 passes a random start and a random odd stride per layer
- * (SC-08 shuffling). Butterflies inside one layer are independent, so the result
- * is the same in both cases.
+ * <p>V1 runs the butterflies in the natural order: group by group, with the zeta
+ * read once per group. V2 runs them through an index permutation
+ * {@code b = (start + i * stride) & 127} with a random start and a random odd
+ * stride per layer (SC-08 shuffling). Butterflies inside one layer are
+ * independent, so the result is the same in both cases.
  */
 public final class Poly {
 
@@ -63,37 +63,60 @@ public final class Poly {
 
     /**
      * Forward NTT in place on a[off .. off+255]. Output is reduced to [0, q).
+     * The Montgomery and Barrett reductions are written out in the loops: a call per
+     * butterfly would cost more than the butterfly itself on a card.
      *
      * @param perm random bytes for the butterfly order (2 per layer), or null for natural order
      * @return number of butterflies executed (896), checked by the V2 control-flow counter
      */
     public static short ntt(short[] a, short off, byte[] perm, short permOff) {
         short count = 0;
-        short layer = 0;
-        for (short len = 128; len >= 2; len = (short) (len >> 1)) {
-            short start = 0;
-            short stride = 1;
-            if (Config.HARDENED && perm != null) {
-                start = (short) (perm[(short) (permOff + 2 * layer)] & 0x7F);
-                stride = (short) ((perm[(short) (permOff + 2 * layer + 1)] & 0x7F) | 1);
+        if (Config.HARDENED && perm != null) {
+            short layer = 0;
+            for (short len = 128; len >= 2; len = (short) (len >> 1)) {
+                short start = (short) (perm[(short) (permOff + 2 * layer)] & 0x7F);
+                short stride = (short) ((perm[(short) (permOff + 2 * layer + 1)] & 0x7F) | 1);
+                short lenLog = (short) (7 - log2((short) (128 / len)));
+                short zoff = (short) (128 / len);
+                for (short i = 0; i < (short) 128; i++) {
+                    short b = (short) ((start + i * stride) & 0x7F);
+                    short g = (short) (b >> lenLog);
+                    short j = (short) (off + (short) (g << (short) (lenLog + 1)) + (short) (b & (short) (len - 1)));
+                    short jl = (short) (j + len);
+                    int p = ZETAS[(short) (zoff + g)] * a[jl];
+                    short t = (short) ((p - (short) (p * QINV) * Q) >> 16);
+                    short x = a[j];
+                    a[jl] = (short) (x - t);
+                    a[j] = (short) (x + t);
+                    count++;
+                }
+                layer++;
             }
-            short groupsLog = log2((short) (128 / len));
-            short lenLog = (short) (7 - groupsLog);
-            for (short i = 0; i < (short) 128; i++) {
-                short b = (short) ((start + i * stride) & 0x7F);
-                short g = (short) (b >> lenLog);
-                short j = (short) (off + (short) (g << (short) (lenLog + 1)) + (short) (b & (short) (len - 1)));
-                short zeta = ZETAS[(short) ((short) (128 / len) + g)];
-                short t = fqmul(zeta, a[(short) (j + len)]);
-                a[(short) (j + len)] = (short) (a[j] - t);
-                a[j] = (short) (a[j] + t);
-                count++;
+        } else {
+            short k = 1;
+            short end = (short) (off + N);
+            for (short len = 128; len >= 2; len = (short) (len >> 1)) {
+                for (short start = off; start < end; start = (short) (start + (short) (len << 1))) {
+                    short zeta = ZETAS[k];
+                    k++;
+                    short stop = (short) (start + len);
+                    for (short j = start; j < stop; j++) {
+                        short jl = (short) (j + len);
+                        int p = zeta * a[jl];
+                        short t = (short) ((p - (short) (p * QINV) * Q) >> 16);
+                        short x = a[j];
+                        a[jl] = (short) (x - t);
+                        a[j] = (short) (x + t);
+                    }
+                }
             }
-            layer++;
+            count = 896;
         }
-        for (short i = 0; i < N; i++) {
-            short k = (short) (off + i);
-            a[k] = toPositive(barrett(a[k]));
+        // Barrett reduction, then [0, q)
+        for (short i = off; i < (short) (off + N); i++) {
+            short x = a[i];
+            x = (short) (x - (short) ((BARRETT_V * x + (1 << 25)) >> 26) * Q);
+            a[i] = (short) (x + ((x >> 15) & Q));
         }
         return count;
     }
@@ -104,31 +127,68 @@ public final class Poly {
      */
     public static short invNtt(short[] a, short off, byte[] perm, short permOff) {
         short count = 0;
-        short layer = 0;
-        for (short len = 2; len <= 128; len = (short) (len << 1)) {
-            short start = 0;
-            short stride = 1;
-            if (Config.HARDENED && perm != null) {
-                start = (short) (perm[(short) (permOff + 2 * layer)] & 0x7F);
-                stride = (short) ((perm[(short) (permOff + 2 * layer + 1)] & 0x7F) | 1);
+        if (Config.HARDENED && perm != null) {
+            short layer = 0;
+            for (short len = 2; len <= 128; len = (short) (len << 1)) {
+                short start = (short) (perm[(short) (permOff + 2 * layer)] & 0x7F);
+                short stride = (short) ((perm[(short) (permOff + 2 * layer + 1)] & 0x7F) | 1);
+                short lenLog = log2(len);
+                short zbase = (short) ((short) (256 / len) - 1);
+                for (short i = 0; i < (short) 128; i++) {
+                    short b = (short) ((start + i * stride) & 0x7F);
+                    short g = (short) (b >> lenLog);
+                    short j = (short) (off + (short) (g << (short) (lenLog + 1)) + (short) (b & (short) (len - 1)));
+                    short jl = (short) (j + len);
+                    short t = a[j];
+                    short u = a[jl];
+                    short x = (short) (t + u);
+                    a[j] = (short) (x - (short) ((BARRETT_V * x + (1 << 25)) >> 26) * Q);
+                    int p = ZETAS[(short) (zbase - g)] * (short) (u - t);
+                    a[jl] = (short) ((p - (short) (p * QINV) * Q) >> 16);
+                    count++;
+                }
+                layer++;
             }
-            short lenLog = log2(len);
-            short zbase = (short) ((short) (256 / len) - 1);
-            for (short i = 0; i < (short) 128; i++) {
-                short b = (short) ((start + i * stride) & 0x7F);
-                short g = (short) (b >> lenLog);
-                short j = (short) (off + (short) (g << (short) (lenLog + 1)) + (short) (b & (short) (len - 1)));
-                short zeta = ZETAS[(short) (zbase - g)];
-                short t = a[j];
-                a[j] = barrett((short) (t + a[(short) (j + len)]));
-                a[(short) (j + len)] = fqmul(zeta, (short) (a[(short) (j + len)] - t));
-                count++;
+        } else {
+            // Lazy reduction: with inputs below q in absolute value, the sums at most
+            // double per layer, so a Barrett reduction is needed only in layers 3 and 6
+            // (len 8 and 64): sums stay below 8q = 26,632 < 2^15, and every Montgomery
+            // input below 2^15 * 1,664 < q 2^15.
+            short k = 127;
+            short end = (short) (off + N);
+            for (short len = 2; len <= 128; len = (short) (len << 1)) {
+                boolean reduce = len == 8 || len == 64;
+                for (short start = off; start < end; start = (short) (start + (short) (len << 1))) {
+                    short zeta = ZETAS[k];
+                    k--;
+                    short stop = (short) (start + len);
+                    if (reduce) {
+                        for (short j = start; j < stop; j++) {
+                            short jl = (short) (j + len);
+                            short t = a[j];
+                            short u = a[jl];
+                            short x = (short) (t + u);
+                            a[j] = (short) (x - (short) ((BARRETT_V * x + (1 << 25)) >> 26) * Q);
+                            int p = zeta * (short) (u - t);
+                            a[jl] = (short) ((p - (short) (p * QINV) * Q) >> 16);
+                        }
+                    } else {
+                        for (short j = start; j < stop; j++) {
+                            short jl = (short) (j + len);
+                            short t = a[j];
+                            short u = a[jl];
+                            a[j] = (short) (t + u);
+                            int p = zeta * (short) (u - t);
+                            a[jl] = (short) ((p - (short) (p * QINV) * Q) >> 16);
+                        }
+                    }
+                }
             }
-            layer++;
+            count = 896;
         }
-        for (short i = 0; i < N; i++) {
-            short k = (short) (off + i);
-            a[k] = fqmul(a[k], F_INV);
+        for (short i = off; i < (short) (off + N); i++) {
+            int p = a[i] * F_INV;
+            a[i] = (short) ((p - (short) (p * QINV) * Q) >> 16);
         }
         return count;
     }

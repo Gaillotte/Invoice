@@ -26,6 +26,8 @@ public final class Agent {
     static final Set<String> CARD = Set.of("MLKEMApplet", "MLKEM768", "Keccak", "Poly",
             "Sampler", "Codec", "Config", "Sec");
     static final String PKG = "org/pqc/mlkem/";
+    /** Phase methods: their lines name the context that the instructions below them run in. */
+    static final Set<String> PHASE = Set.of("MLKEM768.encaps", "MLKEMApplet.encaps");
 
     private Agent() { }
 
@@ -40,6 +42,9 @@ public final class Agent {
                     return instrument(b);
                 } catch (RuntimeException e) {
                     e.printStackTrace();
+                    synchronized (Prof.class) {
+                        Prof.failed.add(name + ": " + e);
+                    }
                     throw e;
                 }
             }
@@ -57,7 +62,7 @@ public final class Agent {
                 if (name.equals("<clinit>")) {
                     return mv;  // static data in the CAP, never executed on the card
                 }
-                return new Counting(mv, cls + "." + name + desc);
+                return new Counting(mv, cls + "." + name + desc, PHASE.contains(cls + "." + name));
             }
         }, 0);
         return w.toByteArray();
@@ -65,11 +70,14 @@ public final class Agent {
 
     static final class Counting extends MethodVisitor {
         private final String method;
+        private final boolean phase;
         private int line;
+        private String target = "";
 
-        Counting(MethodVisitor mv, String method) {
+        Counting(MethodVisitor mv, String method, boolean phase) {
             super(Opcodes.ASM9, mv);
             this.method = method;
+            this.phase = phase;
         }
 
         @Override
@@ -79,8 +87,14 @@ public final class Agent {
         }
 
         private void tick(int opcode) {
-            super.visitLdcInsn(Prof.site(method, line, opcode));
-            super.visitMethodInsn(Opcodes.INVOKESTATIC, "org/pqc/prof/Prof", "t", "(I)V", false);
+            super.visitLdcInsn(Prof.site(method, line, opcode, target));
+            target = "";
+            if (phase) {
+                super.visitLdcInsn(Prof.ctx(method.substring(0, method.indexOf('(')), line));
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, "org/pqc/prof/Prof", "tc", "(II)V", false);
+            } else {
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, "org/pqc/prof/Prof", "t", "(I)V", false);
+            }
         }
 
         @Override public void visitInsn(int op) { tick(op); super.visitInsn(op); }
@@ -98,6 +112,7 @@ public final class Agent {
 
         @Override
         public void visitMethodInsn(int op, String owner, String name, String desc, boolean itf) {
+            target = owner.substring(owner.lastIndexOf('/') + 1) + "." + name;
             tick(op);
             if (owner.startsWith("javacard/") || owner.startsWith("javacardx/")) {
                 super.visitLdcInsn(Prof.apiCall(owner.substring(owner.lastIndexOf('/') + 1) + "." + name));

@@ -36,6 +36,9 @@ public final class MLKEM768 {
     public static final short G_LEN = (short) 64;
     public static final short RND_LEN = (short) 160;
     static final short V_OFF = (short) 960;
+    /** q^-1 mod 2^16 and round(2^26 / q), for the reductions written out in the loops. */
+    private static final int QINV = -3327;
+    private static final int BARRETT_V = 20159;
 
     /** Expected control-flow count of one V2 Encaps [FI-03]. */
     public static final short CF_EXPECTED = (short) (1
@@ -187,8 +190,13 @@ public final class MLKEM768 {
                 Sec.step(state, cnt);
             }
             short off = (short) (i * POLY12_LEN);
-            for (short k = 0; k < (short) 128; k++) {
-                Codec.put12(rhat, off, k, work[(short) (k << 1)], work[(short) ((k << 1) + 1)]);
+            for (short k = 0; k < Poly.N; k = (short) (k + 2)) {   // ByteEncode_12, inline
+                short a0 = work[k];
+                short a1 = work[(short) (k + 1)];
+                rhat[off] = (byte) a0;
+                rhat[(short) (off + 1)] = (byte) ((a0 >> 8) | (a1 << 4));
+                rhat[(short) (off + 2)] = (byte) (a1 >> 4);
+                off = (short) (off + 3);
             }
             if (Config.HARDENED) {
                 Sec.step(state, (short) 1);
@@ -199,14 +207,16 @@ public final class MLKEM768 {
         // u[i] = invNTT(sum_j at[i][j] o y-hat[j]) + e1[i], compressed to 10 bits
         for (short t = 0; t < (short) 3; t++) {
             short i = Config.HARDENED ? ORDERS[(short) (ou + t)] : t;
-            for (short j = 0; j < (short) 3; j++) {
-                loadA(i, j);
-                short cnt = basemulAcc(j);
-                if (Config.HARDENED) {
+            if (Config.HARDENED) {
+                for (short j = 0; j < (short) 3; j++) {
+                    loadA(i, j);
+                    short cnt = basemulAcc(j);
                     Sec.step(state, cnt);
                 }
+                reduceAcc();
+            } else {
+                mulRow(i);
             }
-            reduceAcc();
             short cnt = Poly.invNtt(acc, (short) 0, rnd, (short) (R_NTT + 14 * (3 + i)));
             if (Config.HARDENED) {
                 Sec.step(state, cnt);
@@ -220,17 +230,17 @@ public final class MLKEM768 {
         }
 
         // v = invNTT(t-hat o y-hat) + e2 + Decompress_1(m), compressed to 4 bits
-        for (short j = 0; j < (short) 3; j++) {
-            decodeT(j);
-            if (Config.HARDENED) {
+        if (Config.HARDENED) {
+            for (short j = 0; j < (short) 3; j++) {
+                decodeT(j);
                 Sec.verifyChecksum(work, chk, (short) (18 + (j << 1)));
-            }
-            short cnt = basemulAcc(j);
-            if (Config.HARDENED) {
+                short cnt = basemulAcc(j);
                 Sec.step(state, cnt);
             }
+            reduceAcc();
+        } else {
+            mulRow((short) 3);
         }
-        reduceAcc();
         short cnt = Poly.invNtt(acc, (short) 0, rnd, (short) (R_NTT + 14 * 6));
         if (Config.HARDENED) {
             Sec.step(state, cnt);
@@ -288,46 +298,146 @@ public final class MLKEM768 {
 
     /** t-hat[j] = ByteDecode_12 of ek, into work. */
     private void decodeT(short j) {
-        short off = (short) (j * POLY12_LEN);
-        for (short k = 0; k < Poly.N; k++) {
-            work[k] = Codec.get12(ek, off, k);
+        short p = (short) (j * POLY12_LEN);
+        for (short k = 0; k < Poly.N; k = (short) (k + 2)) {
+            short x0 = (short) (ek[p] & 0xFF);
+            short x1 = (short) (ek[(short) (p + 1)] & 0xFF);
+            short x2 = (short) (ek[(short) (p + 2)] & 0xFF);
+            work[k] = (short) (x0 | ((x1 & 0x0F) << 8));
+            work[(short) (k + 1)] = (short) ((x1 >> 4) | (x2 << 4));
+            p = (short) (p + 3);
         }
     }
 
-    /** acc (+)= work o y-hat[j] in the NTT domain. Returns 64, the pair count. */
+    /**
+     * acc (+)= work o y-hat[j] in the NTT domain. Returns 64, the pair count.
+     * y-hat[j] is unpacked from 12 bits on the fly, four coefficients at a time.
+     * Each base multiplication takes three Montgomery reductions instead of five:
+     * r0 = mont(mont(a1 b1) zeta + a0 b0), r1 = mont(a0 b1 + a1 b0), all below q 2^15.
+     */
     private short basemulAcc(short j) {
         boolean first = j == 0;
-        short rOff = (short) (j * POLY12_LEN);
-        short pairs = 0;
-        for (short i = 0; i < (short) 64; i++) {
-            short zeta = Poly.ZETAS[(short) (64 + i)];
-            short k = (short) (i << 2);
-            basemul(k, rOff, zeta, first);
-            basemul((short) (k + 2), rOff, (short) -zeta, first);
-            pairs++;
+        short p = (short) (j * POLY12_LEN);
+        for (short k = 0; k < Poly.N; k = (short) (k + 4)) {
+            short zeta = Poly.ZETAS[(short) (64 + (k >> 2))];
+            short x0 = (short) (rhat[p] & 0xFF);
+            short x1 = (short) (rhat[(short) (p + 1)] & 0xFF);
+            short x2 = (short) (rhat[(short) (p + 2)] & 0xFF);
+            short b0 = (short) (x0 | ((x1 & 0x0F) << 8));
+            short b1 = (short) ((x1 >> 4) | (x2 << 4));
+            x0 = (short) (rhat[(short) (p + 3)] & 0xFF);
+            x1 = (short) (rhat[(short) (p + 4)] & 0xFF);
+            x2 = (short) (rhat[(short) (p + 5)] & 0xFF);
+            short b2 = (short) (x0 | ((x1 & 0x0F) << 8));
+            short b3 = (short) ((x1 >> 4) | (x2 << 4));
+            p = (short) (p + 6);
+
+            short a0 = work[k];
+            short a1 = work[(short) (k + 1)];
+            int m = a1 * b1;
+            m = (short) ((m - (short) (m * QINV) * Poly.Q) >> 16) * zeta + a0 * b0;
+            short r0 = (short) ((m - (short) (m * QINV) * Poly.Q) >> 16);
+            m = a0 * b1 + a1 * b0;
+            short r1 = (short) ((m - (short) (m * QINV) * Poly.Q) >> 16);
+
+            short k2 = (short) (k + 2);
+            a0 = work[k2];
+            a1 = work[(short) (k2 + 1)];
+            m = a1 * b3;
+            m = (short) ((m - (short) (m * QINV) * Poly.Q) >> 16) * (short) -zeta + a0 * b2;
+            short r2 = (short) ((m - (short) (m * QINV) * Poly.Q) >> 16);
+            m = a0 * b3 + a1 * b2;
+            short r3 = (short) ((m - (short) (m * QINV) * Poly.Q) >> 16);
+
+            if (first) {
+                acc[k] = r0;
+                acc[(short) (k + 1)] = r1;
+                acc[k2] = r2;
+                acc[(short) (k2 + 1)] = r3;
+            } else {
+                acc[k] += r0;
+                acc[(short) (k + 1)] += r1;
+                acc[k2] += r2;
+                acc[(short) (k2 + 1)] += r3;
+            }
         }
-        return pairs;
+        return 64;
     }
 
-    private void basemul(short k, short rOff, short zeta, boolean first) {
-        short a0 = work[k];
-        short a1 = work[(short) (k + 1)];
-        short b0 = Codec.get12(rhat, rOff, k);
-        short b1 = Codec.get12(rhat, rOff, (short) (k + 1));
-        short r0 = (short) (Poly.fqmul(Poly.fqmul(a1, b1), zeta) + Poly.fqmul(a0, b0));
-        short r1 = (short) (Poly.fqmul(a0, b1) + Poly.fqmul(a1, b0));
-        if (first) {
-            acc[k] = r0;
-            acc[(short) (k + 1)] = r1;
-        } else {
-            acc[k] += r0;
-            acc[(short) (k + 1)] += r1;
+    /**
+     * V1: acc = sum over j of row[j] o y-hat[j], one pass for the whole row. row is
+     * the cached A-hat row i (16-bit big-endian words in NVM) for i < 3, or t-hat
+     * (12-bit packed in ek) for i = 3. For each group of four coefficients the three
+     * products are summed in int and reduced once: 5 Montgomery reductions per pair
+     * of coefficients instead of 9, no copy of A-hat into RAM, no read-modify-write
+     * of acc, no separate reduction pass. Every factor is in [0, q), so each sum
+     * stays below 3 * 2 q^2 < q 2^15, and the result is below q in absolute value.
+     */
+    private void mulRow(short i) {
+        final byte[] r = rhat;
+        final byte[] a = i < (short) 3 ? ahat : ek;
+        final short[] out = acc;
+        final boolean wide = i < (short) 3;
+        final short base = wide ? (short) (i * 3 * POLY16_LEN) : 0;
+        for (short k = 0; k < Poly.N; k = (short) (k + 4)) {
+            short zeta = Poly.ZETAS[(short) (64 + (k >> 2))];
+            short packed = (short) (k + (short) (k >> 1));    // byte offset of coefficient k at 12 bits
+            int s0 = 0;
+            int s1 = 0;
+            int s2 = 0;
+            int s3 = 0;
+            for (short j = 0; j < (short) 3; j++) {
+                short p = (short) (j * POLY12_LEN + packed);
+                short x0 = (short) (r[p] & 0xFF);
+                short x1 = (short) (r[(short) (p + 1)] & 0xFF);
+                short x2 = (short) (r[(short) (p + 2)] & 0xFF);
+                short b0 = (short) (x0 | ((x1 & 0x0F) << 8));
+                short b1 = (short) ((x1 >> 4) | (x2 << 4));
+                x0 = (short) (r[(short) (p + 3)] & 0xFF);
+                x1 = (short) (r[(short) (p + 4)] & 0xFF);
+                x2 = (short) (r[(short) (p + 5)] & 0xFF);
+                short b2 = (short) (x0 | ((x1 & 0x0F) << 8));
+                short b3 = (short) ((x1 >> 4) | (x2 << 4));
+                short a0;
+                short a1;
+                short a2;
+                short a3;
+                if (wide) {
+                    short q = (short) (base + j * POLY16_LEN + (short) (k << 1));
+                    a0 = (short) ((a[q] << 8) | (a[(short) (q + 1)] & 0xFF));
+                    a1 = (short) ((a[(short) (q + 2)] << 8) | (a[(short) (q + 3)] & 0xFF));
+                    a2 = (short) ((a[(short) (q + 4)] << 8) | (a[(short) (q + 5)] & 0xFF));
+                    a3 = (short) ((a[(short) (q + 6)] << 8) | (a[(short) (q + 7)] & 0xFF));
+                } else {
+                    x0 = (short) (a[p] & 0xFF);
+                    x1 = (short) (a[(short) (p + 1)] & 0xFF);
+                    x2 = (short) (a[(short) (p + 2)] & 0xFF);
+                    a0 = (short) (x0 | ((x1 & 0x0F) << 8));
+                    a1 = (short) ((x1 >> 4) | (x2 << 4));
+                    x0 = (short) (a[(short) (p + 3)] & 0xFF);
+                    x1 = (short) (a[(short) (p + 4)] & 0xFF);
+                    x2 = (short) (a[(short) (p + 5)] & 0xFF);
+                    a2 = (short) (x0 | ((x1 & 0x0F) << 8));
+                    a3 = (short) ((x1 >> 4) | (x2 << 4));
+                }
+                int m = a1 * b1;
+                s0 += (short) ((m - (short) (m * QINV) * Poly.Q) >> 16) * zeta + a0 * b0;
+                s1 += a0 * b1 + a1 * b0;
+                m = a3 * b3;
+                s2 += (short) ((m - (short) (m * QINV) * Poly.Q) >> 16) * (short) -zeta + a2 * b2;
+                s3 += a2 * b3 + a3 * b2;
+            }
+            out[k] = (short) ((s0 - (short) (s0 * QINV) * Poly.Q) >> 16);
+            out[(short) (k + 1)] = (short) ((s1 - (short) (s1 * QINV) * Poly.Q) >> 16);
+            out[(short) (k + 2)] = (short) ((s2 - (short) (s2 * QINV) * Poly.Q) >> 16);
+            out[(short) (k + 3)] = (short) ((s3 - (short) (s3 * QINV) * Poly.Q) >> 16);
         }
     }
 
     private void reduceAcc() {
         for (short k = 0; k < Poly.N; k++) {
-            acc[k] = Poly.barrett(acc[k]);
+            short x = acc[k];
+            acc[k] = (short) (x - (short) ((BARRETT_V * x + (1 << 25)) >> 26) * Poly.Q);
         }
     }
 
@@ -344,10 +454,10 @@ public final class MLKEM768 {
         for (short n = 0; n < (short) 64; n++) {
             short gi = (short) ((start + n * stride) & 0x3F);
             short k = (short) (gi << 2);
-            short c0 = Codec.compress(Poly.toPositive(Poly.barrett(acc[k])), (short) 10);
-            short c1 = Codec.compress(Poly.toPositive(Poly.barrett(acc[(short) (k + 1)])), (short) 10);
-            short c2 = Codec.compress(Poly.toPositive(Poly.barrett(acc[(short) (k + 2)])), (short) 10);
-            short c3 = Codec.compress(Poly.toPositive(Poly.barrett(acc[(short) (k + 3)])), (short) 10);
+            short c0 = Codec.compressQ(acc[k], (short) 10);
+            short c1 = Codec.compressQ(acc[(short) (k + 1)], (short) 10);
+            short c2 = Codec.compressQ(acc[(short) (k + 2)], (short) 10);
+            short c3 = Codec.compressQ(acc[(short) (k + 3)], (short) 10);
             short p = (short) (base + (short) (gi * 5));
             ct[p] = (byte) c0;
             ct[(short) (p + 1)] = (byte) ((c0 >> 8) | (c1 << 2));
@@ -393,8 +503,8 @@ public final class MLKEM768 {
         for (short n = 0; n < (short) 128; n++) {
             short bi = (short) ((start + n * stride) & 0x7F);
             short k = (short) (bi << 1);
-            short c0 = Codec.compress(Poly.toPositive(Poly.barrett(acc[k])), (short) 4);
-            short c1 = Codec.compress(Poly.toPositive(Poly.barrett(acc[(short) (k + 1)])), (short) 4);
+            short c0 = Codec.compressQ(acc[k], (short) 4);
+            short c1 = Codec.compressQ(acc[(short) (k + 1)], (short) 4);
             ct[(short) (V_OFF + bi)] = (byte) (c0 | (c1 << 4));
             bytes++;
         }

@@ -47,11 +47,12 @@ public final class Sampler {
     }
 
     /**
-     * SamplePolyCBD_2 from 128 bytes of blk. Constant time: bit counts with masks.
-     * V2 visits the 32 words in a random affine order (SC-08).
+     * SamplePolyCBD_2 from 128 bytes of blk. Constant time: bit counts with masks,
+     * one byte (two coefficients) at a time in 16-bit arithmetic.
+     * V2 visits the 32 four-byte words in a random affine order (SC-08).
      *
      * @param add true to add into out instead of overwriting
-     * @return number of non-zero coefficients produced, for the V2 fault check
+     * @return V2: number of non-zero coefficients produced, for the fault check; V1: 0
      */
     public static short cbd2(byte[] blk, short[] out, short off, boolean add, byte permStart, byte permStride) {
         short start = 0;
@@ -62,18 +63,28 @@ public final class Sampler {
         }
         short nonZero = 0;
         for (short i = 0; i < (short) 32; i++) {
-            short w = (short) ((start + i * stride) & 0x1F);
+            short w = Config.HARDENED ? (short) ((start + i * stride) & 0x1F) : i;
             short p = (short) (w << 2);
-            int t = (blk[p] & 0xFF) | ((blk[(short) (p + 1)] & 0xFF) << 8)
-                    | ((blk[(short) (p + 2)] & 0xFF) << 16) | ((blk[(short) (p + 3)] & 0xFF) << 24);
-            int d = (t & 0x55555555) + ((t >>> 1) & 0x55555555);
-            for (short k = 0; k < (short) 8; k++) {
-                short a = (short) ((d >>> (4 * k)) & 3);
-                short b = (short) ((d >>> (4 * k + 2)) & 3);
-                short c = (short) (a - b);
-                short idx = (short) (off + (short) (w << 3) + k);
-                out[idx] = add ? (short) (out[idx] + c) : c;
-                nonZero += (short) (((c | (short) -c) >> 15) & 1);
+            short idx = (short) (off + (short) (w << 3));
+            short stop = (short) (p + 4);
+            for (; p < stop; p++) {
+                short v = (short) (blk[p] & 0xFF);
+                short d = (short) ((v & 0x55) + ((v >> 1) & 0x55));
+                short c0 = (short) ((d & 3) - ((d >> 2) & 3));
+                short c1 = (short) (((d >> 4) & 3) - ((d >> 6) & 3));
+                short idx1 = (short) (idx + 1);
+                if (add) {
+                    out[idx] += c0;
+                    out[idx1] += c1;
+                } else {
+                    out[idx] = c0;
+                    out[idx1] = c1;
+                }
+                if (Config.HARDENED) {
+                    nonZero += (short) (((c0 | (short) -c0) >> 15) & 1);
+                    nonZero += (short) (((c1 | (short) -c1) >> 15) & 1);
+                }
+                idx = (short) (idx + 2);
             }
         }
         return nonZero;

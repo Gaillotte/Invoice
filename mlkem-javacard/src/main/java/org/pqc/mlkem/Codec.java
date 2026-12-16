@@ -47,6 +47,24 @@ public final class Codec {
         return (short) (est & ((1 << d) - 1));
     }
 
+    /**
+     * Compress_d of any |x| < 2^15: Barrett reduction to the centred value, then to
+     * [0, q), then {@link #compress}. One call where three were made before.
+     */
+    public static short compressQ(short x, short d) {
+        x = (short) (x - (short) ((20159 * x + (1 << 25)) >> 26) * Poly.Q);
+        x = (short) (x + ((x >> 15) & Poly.Q));
+        int n = ((int) x << d) + 1664;
+        int est = ((int) x * 315 << d) >> 20;
+        int r = n - est * Poly.Q;
+        int neg = r >> 31;
+        r += Poly.Q & neg;
+        est += neg;
+        int over = ((Poly.Q - 1) - r) >> 31;
+        est -= over;
+        return (short) (est & ((1 << d) - 1));
+    }
+
     /** Checks that a 384-byte packed polynomial holds only values below q (FIPS 203 7.2). */
     public static boolean modulusOk(byte[] src, short off) {
         short bad = 0;

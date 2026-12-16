@@ -72,14 +72,17 @@ SDK 3.2 converter, `-target 3.0.5 -i`; both CAPs pass the off-card verifier:
 
 | Component | V1 | V2 | Δ |
 |---|---|---|---|
-| Method (bytecode) | 5,054 B | 6,401 B | +1,347 B |
-| ConstantPool | 497 B | 561 B | +64 B |
-| RefLocation | 485 B | 635 B | +150 B |
-| StaticField (NTT and Keccak tables) | 545 B | 545 B | 0 |
+| Method (bytecode) | 11,741 B | 13,569 B | +1,828 B |
+| ConstantPool | 421 B | 505 B | +84 B |
+| RefLocation | 436 B | 595 B | +159 B |
+| StaticField (NTT and Keccak tables) | 488 B | 488 B | 0 |
 | Header, Directory, Import, Applet, Class | 224 B | 234 B | +10 B |
-| **Loaded code** | **6,805 B** | **8,376 B** | **+1,571 B (+23 %)** |
+| **Loaded code** | **13,310 B** | **15,391 B** | **+2,081 B (+16 %)** |
 
-The `.cap` files themselves are larger (about 40 KB for V1, 47 KB for V2) because they
+Before the performance work (see Encaps time) the loaded code was 6,805 B (V1) and
+8,376 B (V2); the unrolled Keccak round accounts for most of the growth.
+
+The `.cap` files themselves are larger (about 55 KB for V1, 64 KB for V2) because they
 also carry the class files and the Descriptor component, which GlobalPlatformPro does
 not send to the card. On top of the code, an installed instance holds about 5.8 KB of
 persistent data (ek, Â, H(ek)); V2 adds 48 B of matrix checksums.
@@ -102,8 +105,8 @@ and `gradle stack` (`scripts/cap-stack.py`, report in `build/reports/ram/stack-v
 | Transient arrays, clear on deselect | 3,889 B | 4,053 B |
 | Session key (AES-128, transient) | 16 B | 16 B |
 | **Transient RAM allocated by the applet** | **3,905 B** | **4,069 B** |
-| Java Card stack, worst case (frames only) | 346 B, 11 frames | 350 B, 11 frames |
-| Stack with 6 B VM overhead per frame | about 412 B | about 416 B |
+| Java Card stack, worst case (frames only) | 348 B, 8 frames | 356 B, 8 frames |
+| Stack with 6 B VM overhead per frame | about 396 B | about 404 B |
 | **Transient RAM + stack** | **about 4.3 KB** | **about 4.5 KB** |
 
 - **Transient RAM** is read from jCardSim: it records every transient array, and the test
@@ -114,7 +117,7 @@ and `gradle stack` (`scripts/cap-stack.py`, report in `build/reports/ram/stack-v
 - **Stack** comes from the converted CAP: each method header gives the words the card's VM
   reserves (arguments, locals, operand stack). The script follows the call graph from
   `process()` to the deepest path, which is an Encaps through SHAKE into the Keccak
-  permutation (`Keccak.permute` alone takes 118 B). The per-frame overhead depends on
+  permutation (`Keccak.permute` alone takes 200 B: 94 locals, the unrolled round). The per-frame overhead depends on
   the VM; native API code (SHA-256, AES, RNG) is not counted.
 - Compared with the design estimate for the Balanced profile (3,656 B), V1 uses 249 B more:
   209 B are the applet's own buffers (m and K 64 B, KDF/HMAC scratch 128 B, flags 1 B,
@@ -129,53 +132,58 @@ and `gradle stack` (`scripts/cap-stack.py`, report in `build/reports/ram/stack-v
 
 No card was available, so the time is **estimated from measured bytecode counts**.
 `gradle time` runs `EncapsTimeTest` under a Java agent (`src/prof`) that counts every
-bytecode the card classes execute in jCardSim. `scripts/cap-time.py` then maps those counts,
-source line by source line, onto the Java Card bytecode of the converted CAP. The CAP is the
-code the card runs: `sadd` instead of `iadd` + `i2s`, `sinc`, `getfield_s_this` and so on. The
-script weights each bytecode by class and divides by an assumed speed. Reports:
-`build/reports/time/time-v*.txt`.
+bytecode the card classes execute in jCardSim, per source line and per Encaps call site.
+`scripts/cap-time.py` maps those counts, line by line, onto the Java Card bytecode of the
+converted CAP. The script then weights each bytecode by class and divides by an assumed
+speed. Reports: `build/reports/time/time-v*.txt`. They give:
+- totals;
+- the bytecode mix;
+- the cost of each kernel, method and Encaps phase;
+- native calls;
+- registration.
 
-| One ENCAPS command | V1 | V2 (20 runs: min to max) |
-|---|---|---|
-| Java Card bytecodes executed (measured) | 3,553,052 | 3,605,874 to 3,607,651 |
-| Weighted units (assumed weights) | 6.66 M | 6.72 M (+1.0 %) |
-| Native API calls (2,304 `Util.getShort`, RNG, SHA-256, AES key) | 3 to 21 ms | 4 to 26 ms |
-| **Time at 2 M simple bytecodes/s** | **3.3 s** | **3.4 s** |
-| **Time at 1 M simple bytecodes/s** | **6.7 s** | **6.7 s** |
-| **Time at 0.5 M simple bytecodes/s** | **13.3 s** | **13.5 s** |
-| Peer-key registration, one-off, at 1 M/s | 18 s | 19 s |
+The profile and the optimisations are explained in
+`docs/profiling-and-optimisation.md` (and `.pdf`).
+
+| One ENCAPS command | V1 first build | **V1 now** | V2 first build | **V2 now** |
+|---|---|---|---|---|
+| Java Card bytecodes executed (measured) | 3,553,052 | **1,635,717** | 3,607,651 | **1,999,281** |
+| Weighted units (V2: slowest of 20 runs) | 6.66 M | **2.25 M** | 6.73 M | **2.77 M** |
+| Time at 2 M simple bytecodes/s | 3.3 s | **1.1 s** | 3.4 s | **1.4 s** |
+| Time at 1 M simple bytecodes/s | 6.7 s | **2.2 s** | 6.7 s | **2.8 s** |
+| Time at 0.5 M simple bytecodes/s | 13.3 s | **4.5 s** | 13.5 s | **5.6 s** |
+| Peer-key registration, one-off, at 1 M/s | 18.2 s | **4.8 s** | 18.8 s | **4.9 s** |
+| Transient RAM + worst-case stack | 4,317 B | **4,301 B** | 4,485 B | **4,473 B** |
 
 - **Weights, in simple bytecodes** (assumed): local and short operations 1, `int` operations 2,
   multiply 3, array access 3, field access 2, invoke 10, return 3. The 0.5 to 2 M/s speed is
   the design doc's assumption. Phase 0 measures the real speed, weights and native costs on
-  the target card. The bytecode counts are measured.
+  the target card. The bytecode counts are measured. Without weights, V1 executes 2.2 times
+  fewer bytecodes than its first build; with them, it does 3.0 times less work.
 - **Mapping check.** Every method of both CAPs decodes to exactly its body size, and no
-  executed instruction falls on a source line that has no Java Card code.
-- **Where the time goes (V1):**
-
-  | Part | Share |
-  |---|---|
-  | Keccak | 60 % |
-  | Polynomial arithmetic | 16 % |
-  | NTT | 10 % |
-  | A·r and glue | 7 % |
-  | Compress and encode | 5 % |
-  | CBD sampling | 3 % |
-
-  An Encaps runs 8 Keccak permutations of about 497,000 units each. That is 0.25 to 1.0 s per
-  permutation, against 40 to 150 ms in the design estimate. Method calls alone take 22 % of
-  the units: the Keccak lane helpers `hi`, `lo`, `set` and `setRot` are called about 57,800
-  times per Encaps, and `montRed` and `fqmul` about 15,000 times each.
-- **V2 costs 1.0 % more than V1**, not the 20 to 30 % the design assumed. Shuffling is an
-  affine index permutation read from a table, the random delays are at most 15 `fqmul` per
-  site, and the `Sec` checks take 0.9 %.
-- **Result:** with this code, Encaps misses the 3 s target at every assumed speed. Inlining
-  the Keccak lane helpers and the reductions, as the design's coding rules ask, is the first
-  optimisation to make. A card with native SHAKE would remove most of the Keccak share.
+  executed instruction falls on a source line that has no Java Card code. The test fails if
+  the agent cannot instrument a card class.
+- **What changed** (all bit-exact, both suites pass):
+  - Keccak works on 16-bit words with no method calls; its round is generated by
+    `scripts/gen-keccak.py`. A permutation costs 126,000 units instead of 497,000.
+  - The Montgomery and Barrett reductions are written out in the NTT, the base
+    multiplication and the compression.
+  - Base multiplication does 3 reductions per pair instead of 5.
+  - V1 multiplies each row of Â (or t̂) in one pass, with one reduction per output and Â read
+    inline from NVM.
+  - The V1 inverse NTT reduces lazily, in 2 layers of 7.
+  - CBD works on 16-bit words.
+- **Where the time goes now (V1):** Keccak 45 %, NTT and inverse NTT 27 %, row products 15 %,
+  compression 7 %, CBD 3 %. Method calls are below 1 % of the units (22 % before).
+- **V2 now costs 23 % more than V1.** V2 keeps the shuffled NTT order (SC-08) and checks each
+  Â polynomial's checksum in RAM (FI-06), so it cannot take the natural-order NTT or the fused
+  rows.
+- **Code size** grows to 13,310 B (V1) and 15,391 B (V2) of loaded code, mostly the unrolled
+  Keccak round (6,572 B). RAM does not grow.
 - **Not included:**
   - the APDU transfer: GET_CT returns 1,088 B, which takes about 0.1 s at 115 kbit/s
     (contact T=1) and about 1.2 s at 9,600 bit/s;
-  - NVM read time beyond the `getShort` calls;
+  - NVM wait states;
   - the platform's own overhead per APDU.
 
 ## Loading through the ISD (GlobalPlatform)
