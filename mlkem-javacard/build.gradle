@@ -1,0 +1,103 @@
+// ML-KEM-768 Encaps for Java Card: two builds from one source tree.
+//   V1 functional = src/main + src/v1 (Config.HARDENED = false, debug commands present)
+//   V2 secured    = src/main + src/v2 (Config.HARDENED = true, countermeasures on)
+// The same JUnit suite runs against each build: ./gradlew testV1 testV2  (or: check)
+
+plugins {
+    id 'java'
+}
+
+repositories {
+    // Google's mirror of Maven Central (the main host rate-limits this environment)
+    maven { url = 'https://maven-central.storage-download.googleapis.com/maven2/' }
+    maven { url = 'https://repo1.maven.org/maven2' }
+}
+
+sourceSets {
+    // src/main is shared by the two builds below, never compiled on its own
+    main {
+        java { srcDirs = [] }
+        resources { srcDirs = [] }
+    }
+    v1 {
+        java { srcDirs = ['src/main/java', 'src/v1/java'] }
+    }
+    v2 {
+        java { srcDirs = ['src/main/java', 'src/v2/java'] }
+    }
+    // Reference implementation for the tests (BouncyCastle ML-KEM). It runs in its own
+    // class loader because jCardSim 2.2.2 bundles an old BouncyCastle in the same packages.
+    oracle {
+        java { srcDirs = ['src/oracle/java'] }
+    }
+    test {
+        java { srcDirs = ['src/test/java'] }
+        resources { srcDirs = ['src/test/resources'] }
+    }
+}
+
+configurations {
+    javacardApi
+    v1Implementation.extendsFrom javacardApi
+    v2Implementation.extendsFrom javacardApi
+    bouncy
+    oracleImplementation.extendsFrom bouncy
+}
+
+dependencies {
+    // jCardSim provides the Java Card API (javacard.framework, javacard.security) and the simulator
+    javacardApi 'com.licel:jcardsim:2.2.2'
+    bouncy 'org.bouncycastle:bcprov-jdk18on:1.87'
+
+    testImplementation 'com.licel:jcardsim:2.2.2'
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    // tests are compiled against V1; both builds expose the same API
+    testImplementation sourceSets.v1.output
+}
+
+// Card code: Java 8 class files, the oldest javac 21 can emit. Converting to a CAP file
+// needs a Java Card SDK converter (not part of this build).
+tasks.named('compileV1Java') { options.release = 8; options.compilerArgs += ['-Xlint:-options'] }
+tasks.named('compileV2Java') { options.release = 8; options.compilerArgs += ['-Xlint:-options'] }
+tasks.named('compileOracleJava') { options.release = 17 }
+tasks.named('compileTestJava') { options.release = 17 }
+
+def versionTest(String name, SourceSet build) {
+    tasks.register(name, Test) {
+        description = "Runs the test suite against the ${build.name} build"
+        group = 'verification'
+        useJUnitPlatform()
+        testClassesDirs = sourceSets.test.output.classesDirs
+        // the build under test first, then the test classes and their dependencies (minus V1)
+        classpath = build.output + sourceSets.test.output +
+                (sourceSets.test.runtimeClasspath - sourceSets.v1.output)
+        dependsOn sourceSets.oracle.output
+        systemProperty 'oracle.classpath',
+                (sourceSets.oracle.output.classesDirs.files + configurations.bouncy.files)
+                        .collect { it.absolutePath }.join(File.pathSeparator)
+        testLogging {
+            events 'passed', 'skipped', 'failed'
+            exceptionFormat 'full'
+        }
+        reports.html.outputLocation = layout.buildDirectory.dir("reports/tests/${name}")
+        reports.junitXml.outputLocation = layout.buildDirectory.dir("test-results/${name}")
+    }
+}
+versionTest('testV1', sourceSets.v1)
+versionTest('testV2', sourceSets.v2)
+
+tasks.named('test') { enabled = false }
+tasks.named('check') { dependsOn 'testV1', 'testV2' }
+
+tasks.register('jarV1', Jar) {
+    archiveBaseName = 'mlkem-javacard-v1'
+    from sourceSets.v1.output
+}
+tasks.register('jarV2', Jar) {
+    archiveBaseName = 'mlkem-javacard-v2'
+    from sourceSets.v2.output
+}
+tasks.named('assemble') { dependsOn 'jarV1', 'jarV2' }
+tasks.named('jar') { enabled = false }   // main is empty: only jarV1 and jarV2 are real
