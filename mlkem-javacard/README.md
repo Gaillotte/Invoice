@@ -84,6 +84,10 @@ V2 install parameters: the application data must be the 32-byte issuer HMAC key.
 | SE-05 | RNG output non-constant check | `checkRandom` |
 | — | CBD non-zero count check (stuck noise sampler) | `MLKEM768.sampleNoise` |
 
+## Documents
+
+Design document, countermeasure catalogue and both slide decks: see [`docs/`](docs/README.md).
+
 ## Limitations (read before any evaluation)
 
 - **Not measured on a card.** jCardSim runs on a JVM: no timing, RAM or side-channel

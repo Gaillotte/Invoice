@@ -1,0 +1,16 @@
+# Documents
+
+Copies of the project documents, exported on 16 December 2026. The live, editable
+versions are the claude.ai docs and decks; these copies do not update themselves.
+
+| File | What it is |
+|---|---|
+| `design-document.pdf` | Design document: algorithm design on Java Card, memory techniques, RAM/NVM prerequisites, KPIs, V1/V2 plan (with charts) |
+| `design-document.md` | The same document as Markdown; its 4 charts are not included |
+| `design-slides.pdf` | Slide deck of the design document, V1 and V2 |
+| `countermeasure-catalogue.pdf` | Countermeasure catalogue for certification and lab evaluation (SC, FI, LG, SE IDs) |
+| `countermeasure-catalogue.md` | The same catalogue as Markdown |
+| `countermeasure-slides.pdf` | Slide deck of the catalogue, with the V1/V2/V2.1 split |
+
+The countermeasure IDs used in the source code comments (for example `[FI-03]`) are
+the IDs defined in the catalogue.
