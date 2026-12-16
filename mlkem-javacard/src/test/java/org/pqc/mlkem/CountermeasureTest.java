@@ -36,7 +36,7 @@ class CountermeasureTest {
         if (TestSupport.hardened()) {
             ISOException e = assertThrows(ISOException.class, () -> lib.encaps(m));
             assertEquals(Sec.SW_ATTACK, e.getReason());
-            assertNotEquals(Sec.TRUE_H, lib.kem.gate(), "output gate stays closed");
+            assertNotEquals(Sec.TRUE_H, lib.kem.state[Sec.GATE], "output gate stays closed");
         } else {
             assertNotEquals(vector().c(), TestSupport.hex(lib.encaps(m)[0]));
         }

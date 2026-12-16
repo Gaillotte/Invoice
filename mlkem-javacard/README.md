@@ -15,9 +15,14 @@ Both versions are built from one source tree:
 | Side-channel / fault countermeasures | none (constant-time code only) | see below |
 
 `Config.HARDENED` is a `static final boolean`, so `javac` removes every V2 branch
-from V1. The V2-only helper methods (issuer MAC check, attack response, checksums,
-`Sec`) are still compiled into V1, about 0.7 KB of bytecode, because the converter
-does not drop unused methods.
+from V1. The converter keeps unused methods, so V2-only helpers must not live in
+shared classes: they are all static methods of `Sec` (issuer HMAC check, matrix
+checksums, double checks, control-flow counter, random delays, state and RNG checks),
+and the attack response is inlined in the V2 branch of `process()`. The real `Sec` is
+in `src/v2`. `src/v1` has an empty stand-in with the same names, only so the shared
+code compiles; the build leaves it out of the V1 CAP and jar. `gradle checkV1Clean`
+(part of `check` and of the V1 CAP build) fails if any V1 class names `Sec`, and the
+converter would fail too. V1 also allocates no checksum array and no V2 state array.
 
 ## Build and test
 
@@ -64,17 +69,17 @@ SDK 3.2 converter, `-target 3.0.5 -i`; both CAPs pass the off-card verifier:
 
 | Component | V1 | V2 | Δ |
 |---|---|---|---|
-| Method (bytecode) | 5,727 B | 6,428 B | +701 B |
-| ConstantPool | 525 B | 581 B | +56 B |
-| RefLocation | 571 B | 658 B | +87 B |
+| Method (bytecode) | 5,054 B | 6,401 B | +1,347 B |
+| ConstantPool | 497 B | 561 B | +64 B |
+| RefLocation | 485 B | 635 B | +150 B |
 | StaticField (NTT and Keccak tables) | 545 B | 545 B | 0 |
-| Header, Directory, Import, Applet, Class | 236 B | 236 B | 0 |
-| **Loaded code** | **7,604 B** | **8,448 B** | **+844 B (+11 %)** |
+| Header, Directory, Import, Applet, Class | 224 B | 234 B | +10 B |
+| **Loaded code** | **6,805 B** | **8,376 B** | **+1,571 B (+23 %)** |
 
-The `.cap` files themselves are larger (about 45 KB) because they also carry the class
-files and the Descriptor component, which GlobalPlatformPro does not send to the card.
-V1 still contains the V2-only helper methods (see above). On top of the code, an
-installed instance holds about 5.9 KB of persistent data (ek, Â, H(ek), checksums).
+The `.cap` files themselves are larger (about 40 KB for V1, 47 KB for V2) because they
+also carry the class files and the Descriptor component, which GlobalPlatformPro does
+not send to the card. On top of the code, an installed instance holds about 5.8 KB of
+persistent data (ek, Â, H(ek)); V2 adds 48 B of matrix checksums.
 
 The SDK comes from `-PjcHome=<kit dir>` or `$JC_HOME`; otherwise the build fetches
 `jc320v25.1_kit` once, at a pinned commit, from github.com/martinpaljak/oracle_javacard_sdks

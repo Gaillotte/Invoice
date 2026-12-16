@@ -71,13 +71,14 @@ public final class MLKEM768 {
     private final byte[] rnd;
     private final short[] acc;
     private final short[] work;
-    private final short[] state;
+    /** V2 control-flow counter and output gate; null in V1. Read by the applet and the tests. */
+    final short[] state;
     private final Keccak xof;
     private final RandomData rng;
 
     /**
      * All arrays are allocated by the caller, once, at install time.
-     * {@code rnd} and {@code rng} may be null in V1.
+     * {@code chk}, {@code state}, {@code rnd} and {@code rng} may be null in V1.
      */
     public MLKEM768(byte[] ek, byte[] hek, byte[] ahat, short[] chk,
                     byte[] ct, byte[] rhat, byte[] blk, byte[] g, byte[] rnd,
@@ -105,10 +106,6 @@ public final class MLKEM768 {
 
     public byte[] encapsulationKey() {
         return ek;
-    }
-
-    public short gate() {
-        return state[Sec.GATE];
     }
 
     // ------------------------------------------------------------ register
@@ -139,14 +136,14 @@ public final class MLKEM768 {
                 short p = (short) (i * 3 + j);
                 Util.arrayCopy(ct, (short) 0, ahat, (short) (p * POLY16_LEN), POLY16_LEN);
                 if (Config.HARDENED) {
-                    checksum(work, chk, (short) (p << 1));
+                    Sec.checksum(work, chk, (short) (p << 1));
                 }
             }
         }
         if (Config.HARDENED) {
             for (short j = 0; j < (short) 3; j++) {
                 decodeT(j);
-                checksum(work, chk, (short) (18 + (j << 1)));
+                Sec.checksum(work, chk, (short) (18 + (j << 1)));
             }
         }
         wipe();
@@ -226,7 +223,7 @@ public final class MLKEM768 {
         for (short j = 0; j < (short) 3; j++) {
             decodeT(j);
             if (Config.HARDENED) {
-                verifyChecksum((short) (18 + (j << 1)));
+                Sec.verifyChecksum(work, chk, (short) (18 + (j << 1)));
             }
             short cnt = basemulAcc(j);
             if (Config.HARDENED) {
@@ -285,7 +282,7 @@ public final class MLKEM768 {
             work[k] = Util.getShort(ahat, (short) (base + (short) (k << 1)));
         }
         if (Config.HARDENED) {
-            verifyChecksum((short) (p << 1));
+            Sec.verifyChecksum(work, chk, (short) (p << 1));
         }
     }
 
@@ -404,30 +401,6 @@ public final class MLKEM768 {
         return bytes;
     }
 
-    /** Fletcher-style checksum of the 256 values in work, into out[o], out[o+1]. */
-    private static void checksum(short[] w, short[] out, short o) {
-        short s1 = 0;
-        short s2 = 0;
-        for (short k = 0; k < Poly.N; k++) {
-            s1 = (short) (s1 + w[k]);
-            s2 = (short) (s2 + s1);
-        }
-        out[o] = s1;
-        out[(short) (o + 1)] = s2;
-    }
-
-    /** Recomputes the checksum of work and compares it with the stored one [FI-06, SE-09]. */
-    private void verifyChecksum(short o) {
-        short s1 = 0;
-        short s2 = 0;
-        for (short k = 0; k < Poly.N; k++) {
-            s1 = (short) (s1 + work[k]);
-            s2 = (short) (s2 + s1);
-        }
-        Sec.checkEq(s1, chk[o]);
-        Sec.checkEq(s2, chk[(short) (o + 1)]);
-    }
-
     /** Wipes every secret of the workspace [SE-06, SC-12]. The ciphertext is public and stays. */
     public void wipeSecrets() {
         Util.arrayFillNonAtomic(g, (short) 0, G_LEN, (byte) 0);
@@ -447,7 +420,9 @@ public final class MLKEM768 {
     public void wipe() {
         wipeSecrets();
         Util.arrayFillNonAtomic(ct, (short) 0, CT_LEN, (byte) 0);
-        state[Sec.CF] = 0;
-        state[Sec.GATE] = Sec.FALSE_H;
+        if (Config.HARDENED) {
+            state[Sec.CF] = 0;
+            state[Sec.GATE] = Sec.FALSE_H;
+        }
     }
 }

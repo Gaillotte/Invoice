@@ -102,6 +102,7 @@ tasks.named('check') { dependsOn 'testV1', 'testV2' }
 tasks.register('jarV1', Jar) {
     archiveBaseName = 'mlkem-javacard-v1'
     from sourceSets.v1.output
+    exclude 'org/pqc/mlkem/Sec.class'   // empty stand-in, see checkV1Clean
 }
 tasks.register('jarV2', Jar) {
     archiveBaseName = 'mlkem-javacard-v2'
@@ -167,14 +168,51 @@ tasks.register('jcExports', Copy) {
     into layout.buildDirectory.dir('jc-exports')
 }
 
+// V1 must hold no V2 code. Every V2 helper lives in Sec, which only the V2 tree
+// implements; V1 compiles against an empty stand-in that no V1 class may name.
+tasks.register('checkV1Clean') {
+    description = 'Fails if a V1 class refers to the V2-only class Sec'
+    group = 'verification'
+    dependsOn 'compileV1Java'
+    def dirs = sourceSets.v1.output.classesDirs
+    inputs.files dirs
+    doLast {
+        def needle = 'org/pqc/mlkem/Sec'.getBytes('UTF-8')
+        def bad = []
+        dirs.each { d ->
+            fileTree(d).include('**/*.class').exclude('org/pqc/mlkem/Sec.class').each { f ->
+                byte[] b = f.bytes
+                for (int i = 0; i <= b.length - needle.length; i++) {
+                    if ((0..<needle.length).every { b[i + it] == needle[it] }) { bad << f.name; break }
+                }
+            }
+        }
+        if (bad) {
+            throw new GradleException("V1 classes refer to the V2-only class Sec: ${bad.join(', ')}")
+        }
+        logger.lifecycle('checkV1Clean: no V1 class refers to Sec')
+    }
+}
+tasks.named('check') { dependsOn 'checkV1Clean' }
+
 def capTasks(String v, String pkgVersion) {
     def V = v.toUpperCase()
-    def classes = sourceSets[v].output.classesDirs
     def outDir = layout.buildDirectory.dir("cap-work/${v}")
+    // the converter reads a copy of the classes; the V1 copy leaves out the Sec stand-in,
+    // so a V1 class that still named Sec would make the conversion fail
+    def stage = layout.buildDirectory.dir("cap-classes/${v}")
+    tasks.register("stageClasses${V}", Sync) {
+        dependsOn "compile${V}Java"
+        if (v == 'v1') { dependsOn 'checkV1Clean' }
+        from sourceSets[v].output.classesDirs
+        if (v == 'v1') { exclude 'org/pqc/mlkem/Sec.class' }
+        into stage
+    }
+    def classes = files(stage)
     tasks.register("convert${V}", JavaExec) {
         description = "Converts the ${V} classes into a CAP file"
         group = 'javacard'
-        dependsOn "compile${V}Java", 'fetchJcSdk'
+        dependsOn "stageClasses${V}", 'fetchJcSdk'
         inputs.files classes
         outputs.dir outDir
         classpath = files({ ['tools.jar', 'json.jar', 'jctasks_tools.jar', 'commons-cli-1.9.0.jar']

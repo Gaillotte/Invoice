@@ -77,7 +77,7 @@ public final class MLKEMApplet extends Applet {
     private MLKEMApplet(byte[] bArray, short bOffset, byte bLength) {
         ek = new byte[MLKEM768.EK_LEN];
         ahat = new byte[MLKEM768.AHAT_LEN];
-        chk = new short[MLKEM768.CHK_LEN];
+        chk = Config.HARDENED ? new short[MLKEM768.CHK_LEN] : null;   // V2 matrix checksums
         byte[] hek = new byte[MLKEM768.K_LEN];
 
         byte[] ct = JCSystem.makeTransientByteArray(MLKEM768.CT_LEN, JCSystem.CLEAR_ON_DESELECT);
@@ -87,9 +87,10 @@ public final class MLKEMApplet extends Applet {
         short[] acc = JCSystem.makeTransientShortArray(Poly.N, JCSystem.CLEAR_ON_DESELECT);
         short[] work = JCSystem.makeTransientShortArray(Poly.N, JCSystem.CLEAR_ON_DESELECT);
         short[] keccak = JCSystem.makeTransientShortArray((short) 100, JCSystem.CLEAR_ON_DESELECT);
-        short[] state = JCSystem.makeTransientShortArray(Sec.STATE_LEN, JCSystem.CLEAR_ON_DESELECT);
+        short[] state = null;
         byte[] rnd = null;
         if (Config.HARDENED) {
+            state = JCSystem.makeTransientShortArray(Sec.STATE_LEN, JCSystem.CLEAR_ON_DESELECT);
             rnd = JCSystem.makeTransientByteArray(MLKEM768.RND_LEN, JCSystem.CLEAR_ON_DESELECT);
         }
         mk = JCSystem.makeTransientByteArray((short) 64, JCSystem.CLEAR_ON_DESELECT);
@@ -143,25 +144,39 @@ public final class MLKEMApplet extends Applet {
         if (selectingApplet()) {
             return;
         }
-        if (!Config.HARDENED) {
-            dispatch(apdu);
-            return;
-        }
-        try {
-            dispatch(apdu);
-        } catch (ISOException e) {
-            short sw = e.getReason();
-            if (sw == Sec.SW_ATTACK) {
-                onAttack();
+        if (Config.HARDENED) {
+            short sw = ISO7816.SW_NO_ERROR;
+            try {
+                dispatch(apdu);
+            } catch (ISOException e) {
+                sw = e.getReason();
+            } catch (RuntimeException e) {
+                sw = ISO7816.SW_UNKNOWN;     // any other failure: one fixed status word [FI-12, LG-14]
             }
             if (sw != ISO7816.SW_NO_ERROR) {
-                wipeSession();
+                // wipe the session on every error
+                kem.wipe();
+                Util.arrayFillNonAtomic(mk, (short) 0, (short) 64, (byte) 0);
+                Util.arrayFillNonAtomic(scratch, (short) 0, (short) 128, (byte) 0);
+                sessionKey.clearKey();
+                flags[0] = 0;
+                if (sw == Sec.SW_ATTACK) {
+                    // attack response: count, terminate after Config.MAX_ATTACKS events [FI-09]
+                    JCSystem.beginTransaction();
+                    attackCount++;
+                    if (attackCount >= Config.MAX_ATTACKS) {
+                        lifeCycle = ST_TERMINATED;
+                    }
+                    JCSystem.commitTransaction();
+                    if (lifeCycle == ST_TERMINATED) {
+                        issuerKey.clearKey();
+                        Util.arrayFillNonAtomic(ahat, (short) 0, MLKEM768.AHAT_LEN, (byte) 0);
+                    }
+                }
+                ISOException.throwIt(sw);
             }
-            ISOException.throwIt(sw);
-        } catch (RuntimeException e) {
-            // any other failure: wipe, then answer with one fixed status word [FI-12, LG-14]
-            wipeSession();
-            ISOException.throwIt(ISO7816.SW_UNKNOWN);
+        } else {
+            dispatch(apdu);
         }
     }
 
@@ -195,7 +210,16 @@ public final class MLKEMApplet extends Applet {
                 return;
             case INS_LOCK:
                 if (Config.HARDENED) {
-                    lock(apdu);
+                    if (buf[ISO7816.OFFSET_P1] != 0 || buf[ISO7816.OFFSET_P2] != 0) {
+                        ISOException.throwIt(ISO7816.SW_INCORRECT_P1P2);
+                    }
+                    if (apdu.setIncomingAndReceive() != 0) {
+                        ISOException.throwIt(ISO7816.SW_WRONG_LENGTH);
+                    }
+                    Sec.requireState(lifeCycle, ST_PERSONALISED, ST_PERSONALISED);
+                    JCSystem.beginTransaction();
+                    lifeCycle = ST_LOCKED;
+                    JCSystem.commitTransaction();
                     return;
                 }
                 break;
@@ -221,7 +245,7 @@ public final class MLKEMApplet extends Applet {
 
     private void loadEk(APDU apdu) {
         if (Config.HARDENED) {
-            requireState(ST_INSTALLED, ST_PERSONALISED);
+            Sec.requireState(lifeCycle, ST_INSTALLED, ST_PERSONALISED);
         }
         byte[] buf = apdu.getBuffer();
         short off = Util.getShort(buf, ISO7816.OFFSET_P1);
@@ -250,11 +274,11 @@ public final class MLKEMApplet extends Applet {
             ISOException.throwIt(ISO7816.SW_INCORRECT_P1P2);
         }
         if (Config.HARDENED) {
-            requireState(ST_INSTALLED, ST_INSTALLED);
+            Sec.requireState(lifeCycle, ST_INSTALLED, ST_INSTALLED);
             if (len != HMAC_LEN || (short) (buf[ISO7816.OFFSET_LC] & 0xFF) != HMAC_LEN) {
                 ISOException.throwIt(ISO7816.SW_WRONG_LENGTH);
             }
-            verifyIssuerMac(buf, ISO7816.OFFSET_CDATA);
+            Sec.verifyHmac(issuerKey, sha256, scratch, ek, MLKEM768.EK_LEN, buf, ISO7816.OFFSET_CDATA);
         } else if (len != 0) {
             ISOException.throwIt(ISO7816.SW_WRONG_LENGTH);
         }
@@ -266,14 +290,6 @@ public final class MLKEMApplet extends Applet {
         JCSystem.commitTransaction();
     }
 
-    private void lock(APDU apdu) {
-        checkNoData(apdu);
-        requireState(ST_PERSONALISED, ST_PERSONALISED);
-        JCSystem.beginTransaction();
-        lifeCycle = ST_LOCKED;
-        JCSystem.commitTransaction();
-    }
-
     private void encaps(APDU apdu, boolean deterministic) {
         byte[] buf = apdu.getBuffer();
         short len = apdu.setIncomingAndReceive();
@@ -281,7 +297,7 @@ public final class MLKEMApplet extends Applet {
             ISOException.throwIt(ISO7816.SW_INCORRECT_P1P2);
         }
         if (Config.HARDENED) {
-            requireState(ST_PERSONALISED, ST_LOCKED);
+            Sec.requireState(lifeCycle, ST_PERSONALISED, ST_LOCKED);
         } else if (lifeCycle != ST_PERSONALISED) {
             ISOException.throwIt(ISO7816.SW_CONDITIONS_NOT_SATISFIED);
         }
@@ -298,7 +314,7 @@ public final class MLKEMApplet extends Applet {
             Util.arrayFillNonAtomic(mk, (short) 0, MLKEM768.M_LEN, (byte) 0);
             rng.generateData(mk, (short) 0, MLKEM768.M_LEN);
             if (Config.HARDENED) {
-                checkRandom();
+                Sec.checkRandom(mk, (short) 0, MLKEM768.M_LEN);
             }
         }
 
@@ -323,7 +339,7 @@ public final class MLKEMApplet extends Applet {
             ISOException.throwIt(ISO7816.SW_CONDITIONS_NOT_SATISFIED);
         }
         if (Config.HARDENED) {
-            Sec.checkTrue(kem.gate());        // ciphertext released only after all checks [FI-10]
+            Sec.checkTrue(kem.state[Sec.GATE]);        // ciphertext released only after all checks [FI-10]
         }
         short off = Util.getShort(buf, ISO7816.OFFSET_P1);
         short le = apdu.setOutgoing();
@@ -378,92 +394,5 @@ public final class MLKEMApplet extends Applet {
         Util.setShort(buf, (short) 1, lifeCycle);
         Util.setShort(buf, (short) 3, attackCount);
         apdu.setOutgoingAndSend((short) 0, (short) 5);
-    }
-
-    // ------------------------------------------------------------- helpers
-
-    private void checkNoData(APDU apdu) {
-        byte[] buf = apdu.getBuffer();
-        if (buf[ISO7816.OFFSET_P1] != 0 || buf[ISO7816.OFFSET_P2] != 0) {
-            ISOException.throwIt(ISO7816.SW_INCORRECT_P1P2);
-        }
-        if (apdu.setIncomingAndReceive() != 0) {
-            ISOException.throwIt(ISO7816.SW_WRONG_LENGTH);
-        }
-    }
-
-    /** V2: the life cycle must be one of two states, checked twice [FI-02, LG-02]. */
-    private void requireState(short a, short b) {
-        short s = lifeCycle;
-        if (s != a && s != b) {
-            ISOException.throwIt(ISO7816.SW_CONDITIONS_NOT_SATISFIED);
-        }
-        if (!(s == a || s == b)) {
-            Sec.attack();
-        }
-    }
-
-    /** V2: HMAC-SHA-256(issuer key, ek), compared in constant time, twice [LG-03, SC-05, FI-02]. */
-    private void verifyIssuerMac(byte[] tag, short tagOff) {
-        // scratch[0..63] = key block, [64..95] = inner hash, [96..127] = key
-        issuerKey.getKey(scratch, (short) 96);
-        Util.arrayFillNonAtomic(scratch, (short) 0, (short) 64, (byte) 0x36);
-        for (short i = 0; i < HMAC_LEN; i++) {
-            scratch[i] ^= scratch[(short) (96 + i)];
-        }
-        sha256.reset();
-        sha256.update(scratch, (short) 0, (short) 64);
-        sha256.doFinal(ek, (short) 0, MLKEM768.EK_LEN, scratch, (short) 64);
-        Util.arrayFillNonAtomic(scratch, (short) 0, (short) 64, (byte) 0x5C);
-        for (short i = 0; i < HMAC_LEN; i++) {
-            scratch[i] ^= scratch[(short) (96 + i)];
-        }
-        sha256.update(scratch, (short) 0, (short) 64);
-        sha256.doFinal(scratch, (short) 64, HMAC_LEN, scratch, (short) 64);
-        short diff = 0;
-        for (short i = 0; i < HMAC_LEN; i++) {
-            diff |= (short) (scratch[(short) (64 + i)] ^ tag[(short) (tagOff + i)]);
-        }
-        Util.arrayFillNonAtomic(scratch, (short) 0, (short) 128, (byte) 0);
-        if (diff != 0) {
-            ISOException.throwIt(ISO7816.SW_SECURITY_STATUS_NOT_SATISFIED);
-        }
-        if (!(diff == 0)) {
-            Sec.attack();
-        }
-    }
-
-    /** V2: the RNG output must not be constant [SE-05]. */
-    private void checkRandom() {
-        short diff = 0;
-        for (short i = 1; i < MLKEM768.M_LEN; i++) {
-            diff |= (short) (mk[i] ^ mk[0]);
-        }
-        if (diff == 0) {
-            Sec.attack();
-        }
-    }
-
-    private void wipeSession() {
-        kem.wipe();
-        Util.arrayFillNonAtomic(mk, (short) 0, (short) 64, (byte) 0);
-        Util.arrayFillNonAtomic(scratch, (short) 0, (short) 128, (byte) 0);
-        sessionKey.clearKey();
-        flags[0] = 0;
-    }
-
-    /** V2 attack response: wipe, count, terminate after Config.MAX_ATTACKS events [FI-09]. */
-    private void onAttack() {
-        wipeSession();
-        JCSystem.beginTransaction();
-        attackCount++;
-        if (attackCount >= Config.MAX_ATTACKS) {
-            lifeCycle = ST_TERMINATED;
-        }
-        JCSystem.commitTransaction();
-        if (lifeCycle == ST_TERMINATED) {
-            issuerKey.clearKey();
-            Util.arrayFillNonAtomic(ahat, (short) 0, MLKEM768.AHAT_LEN, (byte) 0);
-        }
     }
 }
