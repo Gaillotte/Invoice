@@ -171,6 +171,19 @@ class AppletTest {
         org.junit.jupiter.api.Assertions.assertNotNull(e);
     }
 
+    /** gp --params puts the key in a C9 TLV; cards may pass that TLV whole. */
+    @Test
+    void v2InstallAcceptsIssuerKeyInC9Tlv() {
+        assumeTrue(TestSupport.hardened());
+        byte[] tlv = new byte[34];
+        tlv[0] = (byte) 0xC9;
+        tlv[1] = 32;
+        System.arraycopy(CardSim.ISSUER_KEY, 0, tlv, 2, 32);
+        CardSim card = new CardSim(tlv);
+        byte[] ek = TestSupport.hex(TestSupport.oracleKeyPair()[0]);
+        assertEquals(OK, card.register(ek), "the key from the C9 TLV verifies the issuer MAC");
+    }
+
     /**
      * Fault injection on NVM: corrupt the stored Â. The checksum check must refuse the ciphertext,
      * count the event, and terminate the applet after three events.

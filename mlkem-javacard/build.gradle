@@ -30,6 +30,10 @@ sourceSets {
     oracle {
         java { srcDirs = ['src/oracle/java'] }
     }
+    // Host tool for a real reader: personalisation, Encaps check, AES channel (javax.smartcardio)
+    host {
+        java { srcDirs = ['src/host/java', 'src/oracle/java'] }
+    }
     test {
         java { srcDirs = ['src/test/java'] }
         resources { srcDirs = ['src/test/resources'] }
@@ -42,6 +46,7 @@ configurations {
     v2Implementation.extendsFrom javacardApi
     bouncy
     oracleImplementation.extendsFrom bouncy
+    hostImplementation.extendsFrom bouncy
 }
 
 dependencies {
@@ -55,14 +60,17 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     // tests are compiled against V1; both builds expose the same API
     testImplementation sourceSets.v1.output
+    // the host tool's card client and check, driven through the simulator
+    testImplementation sourceSets.host.output
 }
 
-// Card code: Java 8 class files, the oldest javac 21 can emit. Converting to a CAP file
-// needs a Java Card SDK converter (not part of this build).
+// Card code: Java 8 class files, the oldest javac 21 can emit; the CAP tasks below
+// convert them with the Oracle Java Card SDK converter.
 tasks.named('compileV1Java') { options.release = 8; options.compilerArgs += ['-Xlint:-options'] }
 tasks.named('compileV2Java') { options.release = 8; options.compilerArgs += ['-Xlint:-options'] }
 tasks.named('compileOracleJava') { options.release = 17 }
 tasks.named('compileTestJava') { options.release = 17 }
+tasks.named('compileHostJava') { options.release = 17 }
 
 def versionTest(String name, SourceSet build) {
     tasks.register(name, Test) {
@@ -99,5 +107,123 @@ tasks.register('jarV2', Jar) {
     archiveBaseName = 'mlkem-javacard-v2'
     from sourceSets.v2.output
 }
-tasks.named('assemble') { dependsOn 'jarV1', 'jarV2' }
+// build/libs/mlkem-host.jar: java -jar mlkem-host.jar info | perso | encaps | check | keygen
+tasks.register('hostJar', Jar) {
+    archiveBaseName = 'mlkem-host'
+    manifest { attributes 'Main-Class': 'org.pqc.host.HostCli' }
+    from sourceSets.host.output
+    // BouncyCastle is used as a library, not as a JCE provider, so its jar signature is dropped
+    from({ configurations.bouncy.collect { zipTree(it) } }) {
+        exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', 'META-INF/*.EC', 'META-INF/versions/**'
+    }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}
+tasks.named('assemble') { dependsOn 'jarV1', 'jarV2', 'hostJar', 'cap' }
 tasks.named('jar') { enabled = false }   // main is empty: only jarV1 and jarV2 are real
+
+// ---------------------------------------------------------------- CAP files
+// gradle cap        -> build/cap/mlkem-v1.cap and build/cap/mlkem-v2.cap, verified off card
+// The Oracle Java Card SDK comes from -PjcHome=<kit dir>, else $JC_HOME, else it is
+// fetched once, at a pinned commit, from github.com/martinpaljak/oracle_javacard_sdks.
+
+ext {
+    jcSdkRepo   = 'https://github.com/martinpaljak/oracle_javacard_sdks.git'
+    jcSdkCommit = 'b8a59c0e76454a0c8542dc49cd8b442fa6fd100c'
+    jcKit       = 'jc320v25.1_kit'          // SDK 3.2: runs on JDK 17+, targets 3.0.4 to 3.2
+    jcTarget    = '3.0.5'                    // Java Card API level of the CAP
+    pkgName     = 'org.pqc.mlkem'
+    pkgAid      = 'F0504F53544D4C4B454D'     // RID F0504F5354 (proprietary) + PIX 4D4C4B454D
+    appletAid   = pkgAid + '01'
+}
+
+ext.sdkRoot = file(findProperty('jcHome') ?: System.getenv('JC_HOME') ?: "$rootDir/.jcsdk/${jcKit}")
+ext.fetchedSdk = !(findProperty('jcHome') ?: System.getenv('JC_HOME'))
+
+tasks.register('fetchJcSdk') {
+    description = 'Fetches the Oracle Java Card SDK at a pinned commit, unless jcHome or JC_HOME is set'
+    group = 'javacard'
+    onlyIf { fetchedSdk && !new File(sdkRoot, 'lib/tools.jar').exists() }
+    doLast {
+        def dir = sdkRoot.parentFile
+        dir.mkdirs()
+        def run = { List<String> cmd -> 
+            def p = new ProcessBuilder(cmd).directory(dir).inheritIO().start()
+            if (p.waitFor() != 0) throw new GradleException("failed: ${cmd.join(' ')}")
+        }
+        run(['git', 'init', '-q'])
+        run(['git', 'fetch', '-q', '--depth', '1', jcSdkRepo, jcSdkCommit])
+        run(['git', 'checkout', '-q', 'FETCH_HEAD'])
+    }
+}
+
+// "F050..." -> "0xF0:0x50:...", the AID format of the converter
+ext.colonAid = { String hex -> hex.toList().collate(2).collect { '0x' + it.join() }.join(':') }
+
+// export files of the target API, for the off-card verifier
+tasks.register('jcExports', Copy) {
+    group = 'javacard'
+    dependsOn 'fetchJcSdk'
+    from({ zipTree(new File(sdkRoot, 'lib/tools.jar')) }) { include "api_export_files_${jcTarget}/**/*.exp" }
+    into layout.buildDirectory.dir('jc-exports')
+}
+
+def capTasks(String v, String pkgVersion) {
+    def V = v.toUpperCase()
+    def classes = sourceSets[v].output.classesDirs
+    def outDir = layout.buildDirectory.dir("cap/${v}")
+    tasks.register("convert${V}", JavaExec) {
+        description = "Converts the ${V} classes into a CAP file"
+        group = 'javacard'
+        dependsOn "compile${V}Java", 'fetchJcSdk'
+        inputs.files classes
+        outputs.dir outDir
+        classpath = files({ ['tools.jar', 'json.jar', 'jctasks_tools.jar', 'commons-cli-1.9.0.jar']
+                .collect { new File(sdkRoot, "lib/${it}") } })
+        mainClass = 'com.sun.javacard.converter.Main'
+        doFirst {
+            delete outDir
+            args = ['-classdir', classes.singleFile.absolutePath,
+                    '-d', outDir.get().asFile.absolutePath,
+                    '-target', jcTarget,                    // the int flag is set from the code
+                    '-nobanner',
+                    '-out', 'CAP', 'EXP', 'JCA',
+                    '-applet', colonAid(appletAid), "${pkgName}.MLKEMApplet",
+                    pkgName, colonAid(pkgAid), pkgVersion]
+        }
+    }
+    tasks.register("verifyCap${V}", JavaExec) {
+        description = "Runs the Oracle off-card verifier on the ${V} CAP [LG-11]"
+        group = 'javacard'
+        dependsOn "convert${V}", 'jcExports'
+        classpath = files({ new File(sdkRoot, 'lib/tools.jar') })
+        mainClass = 'com.sun.javacard.offcardverifier.Verifier'
+        doFirst {
+            def exps = fileTree(layout.buildDirectory.dir('jc-exports')).include('**/*.exp').files*.absolutePath.sort()
+            def cap = fileTree(outDir).include('**/*.cap').singleFile
+            args = ['-nobanner', '-target', jcTarget] + exps + [cap.absolutePath]
+        }
+    }
+    tasks.register("cap${V}", Copy) {
+        description = "Builds and verifies build/cap/mlkem-${v}.cap"
+        group = 'javacard'
+        dependsOn "verifyCap${V}"
+        from(outDir) { include '**/*.cap' }
+        eachFile { it.path = "mlkem-${v}.cap" }
+        includeEmptyDirs = false
+        into layout.buildDirectory.dir('cap')
+        doLast {
+            def f = layout.buildDirectory.file("cap/mlkem-${v}.cap").get().asFile
+            def sha = java.security.MessageDigest.getInstance('SHA-256').digest(f.bytes).encodeHex().toString()
+            new File(f.path + '.sha256').text = "${sha}  ${f.name}\n"
+            logger.lifecycle("${f.name}: ${f.length()} bytes, SHA-256 ${sha}")
+        }
+    }
+}
+capTasks('v1', '1.0')
+capTasks('v2', '2.0')
+
+tasks.register('cap') {
+    description = 'Builds and verifies the V1 and V2 CAP files'
+    group = 'javacard'
+    dependsOn 'capV1', 'capV2'
+}

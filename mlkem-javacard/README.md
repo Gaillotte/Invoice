@@ -15,7 +15,9 @@ Both versions are built from one source tree:
 | Side-channel / fault countermeasures | none (constant-time code only) | see below |
 
 `Config.HARDENED` is a `static final boolean`, so `javac` removes every V2 branch
-from V1: the V1 bytecode carries none of the V2 code.
+from V1. The V2-only helper methods (issuer MAC check, attack response, checksums,
+`Sec`) are still compiled into V1, about 0.7 KB of bytecode, because the converter
+does not drop unused methods.
 
 ## Build and test
 
@@ -23,7 +25,8 @@ Gradle 8 and JDK 17+:
 
 ```
 gradle testV1 testV2      # both test suites in jCardSim
-gradle assemble           # build/libs/mlkem-javacard-v1.jar, -v2.jar
+gradle cap                # build/cap/mlkem-v1.cap and mlkem-v2.cap, verified off card
+gradle assemble           # the CAP files, build/libs/mlkem-host.jar and the class jars
 ```
 
 Test reports: `build/reports/tests/testV1/` and `build/reports/tests/testV2/`.
@@ -36,10 +39,65 @@ Test reports: `build/reports/tests/testV1/` and `build/reports/tests/testV2/`.
 | `AppletTest` | APDU flows in jCardSim: registration, ENCAPS, GET_CT, host decapsulation with BC, AES channel; length and P1P2 checks; V1 ACVP vector via `ENCAPS_DET`/`GET_K`; V2 HMAC refusal, `LOCK`, missing debug commands, NVM fault on Â → 6FA0, attack counter, termination |
 | `CountermeasureTest` | Faults on Â, t̂ and the checksums: V2 throws 6FA0 and keeps the output gate closed; V1 silently gives a wrong ciphertext; randomisation never changes the result; control-flow counter value |
 
-Current result: **testV1 61 tests, 0 failed (8 V2-only skipped); testV2 61 tests, 0 failed (1 V1-only skipped).**
+| `HostFlowTest` | The host tool's flow (`perso`, then `check`: Encaps on the card, Decaps on the host, AES channel) over the simulator; wrong peer key detected; V2 perso with a wrong issuer key refused (6982) |
+
+`AppletTest` also installs V2 with the issuer key wrapped in a `C9` TLV, as some cards
+pass the GlobalPlatform install parameters.
+
+Current result: **testV1 65 tests, 0 failed (10 V2-only skipped); testV2 65 tests, 0 failed (1 V1-only skipped).**
 
 BouncyCastle is the reference oracle. jCardSim bundles an old BC, so the oracle runs
 in its own class loader (`src/oracle`).
+
+## CAP files
+
+`gradle cap` converts each build with the Oracle Java Card SDK 3.2 converter
+(`-target 3.0.5`) and runs the Oracle off-card verifier on the result [LG-11]:
+
+| | Package AID | Applet AID | Version | Output |
+|---|---|---|---|---|
+| V1 | `F0504F53544D4C4B454D` | `F0504F53544D4C4B454D01` | 1.0 | `build/cap/mlkem-v1.cap` (+ `.sha256`) |
+| V2 | `F0504F53544D4C4B454D` | `F0504F53544D4C4B454D01` | 2.0 | `build/cap/mlkem-v2.cap` (+ `.sha256`) |
+
+The SDK comes from `-PjcHome=<kit dir>` or `$JC_HOME`; otherwise the build fetches
+`jc320v25.1_kit` once, at a pinned commit, from github.com/martinpaljak/oracle_javacard_sdks
+into `.jcsdk/`. The converter needs JDK 17 or later. The card must support `int`.
+
+The two builds share one package AID: install one or the other on a card, not both.
+The AIDs use a proprietary RID (`F0...`); register your own RID before production.
+
+## Loading through the ISD (GlobalPlatform)
+
+`scripts/gp-load.sh` drives GlobalPlatformPro (`tools/gp.jar`, downloaded on first use):
+
+```
+scripts/gp-load.sh v1 install --key <ISD key>             # delete old copy, LOAD, INSTALL
+MLKEM_ISSUER_KEY=<64 hex> scripts/gp-load.sh v2 install --key <ISD key>
+scripts/gp-load.sh v2 load                                # package only
+MLKEM_ISSUER_KEY=<64 hex> scripts/gp-load.sh v2 instance  # instance from a loaded package
+scripts/gp-load.sh v1 smoke                               # SELECT + GET_INFO
+scripts/gp-load.sh v1 list | delete
+scripts/gp-load.sh v2 install --dry-run                   # print the gp commands only
+```
+
+Without `--key`, gp uses its default test key (`404142...4F`), which only works on
+development cards. V2's issuer key goes in the `C9` install parameters; the applet
+accepts it with or without the `C9` tag. Never commit an issuer key or an ISD key.
+
+## Host tool and end-to-end card test
+
+`build/libs/mlkem-host.jar` talks to the applet through a PC/SC reader:
+
+```
+java -jar build/libs/mlkem-host.jar keygen peer             # peer.ek.hex, peer.dk.hex
+java -jar build/libs/mlkem-host.jar perso --ek peer.ek.hex [--lock]   # V2: MLKEM_ISSUER_KEY
+java -jar build/libs/mlkem-host.jar check --dk peer.dk.hex --runs 10
+java -jar build/libs/mlkem-host.jar info | encaps
+```
+
+`scripts/card-test.sh v1|v2 [--key ISD] [--reader NAME] [--lock] [--keep]` runs it all:
+build, install through the ISD, smoke test, fresh peer key, personalisation, Encaps
+checked against host Decaps, then delete. With `--lock`, V2's peer key is locked for good.
 
 ## APDU interface (CLA 80)
 
@@ -92,8 +150,11 @@ Design document, countermeasure catalogue and both slide decks: see [`docs/`](do
 
 - **Not measured on a card.** jCardSim runs on a JVM: no timing, RAM or side-channel
   figures can come from these tests. The KPI tables in the design doc are estimates.
-- **No CAP files built here.** Converting needs the Oracle Java Card SDK converter
-  (`-target 3.0.5`, int support), which was not run in this environment.
+- **CAP conversion not yet run.** The `gradle cap` tasks are written but have not been
+  executed in this environment, so the CAP files and their sizes are still to be checked.
+- **Not tested on a card or through a real ISD.** The GP scripts and `card-test.sh` need a
+  Java Card with `int` support and a PC/SC reader. Here, the host tool's flow is tested
+  over the simulator, and the scripts in `--dry-run` mode and with ShellCheck.
 - **Issuer authentication is HMAC-SHA-256**, not ECDSA or SCP03, because jCardSim 2.2.2
   has neither ECDSA-SHA256 nor HMACKey. The 32-byte key is stored in an `AESKey`
   (256-bit) object. On a real card, prefer the platform's signature or SCP03.

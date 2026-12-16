@@ -111,11 +111,19 @@ public final class MLKEMApplet extends Applet {
             p += (short) (1 + bArray[p]);           // instance AID
             p += (short) (1 + bArray[p]);           // privileges
             short dataLen = (short) (bArray[p] & 0xFF);
+            p++;
+            // GlobalPlatform INSTALL [for install] puts the key in the C9 application parameters;
+            // some cards pass the C9 value, others the whole C9 TLV: accept both forms
+            if (dataLen == (short) (HMAC_LEN + 2) && bArray[p] == (byte) 0xC9
+                    && bArray[(short) (p + 1)] == (byte) HMAC_LEN) {
+                p += 2;
+                dataLen = HMAC_LEN;
+            }
             if (dataLen != HMAC_LEN) {
                 ISOException.throwIt(ISO7816.SW_WRONG_DATA);
             }
             issuerKey = (AESKey) KeyBuilder.buildKey(KeyBuilder.TYPE_AES, KeyBuilder.LENGTH_AES_256, false);
-            issuerKey.setKey(bArray, (short) (p + 1));
+            issuerKey.setKey(bArray, p);
         } else {
             issuerKey = null;
         }

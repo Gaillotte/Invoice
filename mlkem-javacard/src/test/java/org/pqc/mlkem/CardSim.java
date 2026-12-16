@@ -26,8 +26,12 @@ final class CardSim {
     final AID aid = new AID(AID_BYTES, (short) 0, (byte) AID_BYTES.length);
 
     CardSim() {
+        this(TestSupport.hardened() ? ISSUER_KEY : new byte[0]);
+    }
+
+    /** Installs with the given application data, as INSTALL [for install] passes it. */
+    CardSim(byte[] appData) {
         // GlobalPlatform install data: instance AID, privileges, application data
-        byte[] appData = TestSupport.hardened() ? ISSUER_KEY : new byte[0];
         byte[] p = new byte[1 + AID_BYTES.length + 1 + 1 + 1 + appData.length];
         int o = 0;
         p[o++] = (byte) AID_BYTES.length;
