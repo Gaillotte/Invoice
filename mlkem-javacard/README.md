@@ -87,9 +87,10 @@ also carry the class files and the Descriptor component, which GlobalPlatformPro
 not send to the card. On top of the code, an installed instance holds about 5.8 KB of
 persistent data (ek, Â, H(ek)); V2 adds 48 B of matrix checksums.
 
-The SDK comes from `-PjcHome=<kit dir>` or `$JC_HOME`; otherwise the build fetches
-`jc320v25.1_kit` once, at a pinned commit, from github.com/martinpaljak/oracle_javacard_sdks
-into `.jcsdk/`. The converter needs JDK 17 or later. The card must support `int`
+The SDK comes from `-PjcHome=<kit dir>` or `$JC_HOME`; otherwise the build downloads
+the four `jc320v25.1_kit` jars it uses (about 1.5 MB) once, at a pinned commit of
+github.com/martinpaljak/oracle_javacard_sdks, into `.jcsdk/`, and checks each against a
+SHA-256 pinned in `build.gradle` (no git, no external process). The converter needs JDK 17 or later. The card must support `int`
 (the converter warns: "This package requires int support").
 
 The two builds share one package AID: install one or the other on a card, not both.

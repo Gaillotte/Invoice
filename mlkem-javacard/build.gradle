@@ -177,10 +177,10 @@ tasks.named('jar') { enabled = false }   // main is empty: only jarV1 and jarV2 
 // ---------------------------------------------------------------- CAP files
 // gradle cap        -> build/cap/mlkem-v1.cap and build/cap/mlkem-v2.cap, verified off card
 // The Oracle Java Card SDK comes from -PjcHome=<kit dir>, else $JC_HOME, else it is
-// fetched once, at a pinned commit, from github.com/martinpaljak/oracle_javacard_sdks.
+// fetched once: the four jars it needs, at a pinned commit of
+// github.com/martinpaljak/oracle_javacard_sdks, each checked against a pinned SHA-256.
 
 ext {
-    jcSdkRepo   = 'https://github.com/martinpaljak/oracle_javacard_sdks.git'
     jcSdkCommit = 'b8a59c0e76454a0c8542dc49cd8b442fa6fd100c'
     jcKit       = 'jc320v25.1_kit'          // SDK 3.2: runs on JDK 17+, targets 3.0.4 to 3.2
     jcTarget    = '3.0.5'                    // Java Card API level of the CAP
@@ -192,20 +192,52 @@ ext {
 ext.sdkRoot = file(findProperty('jcHome') ?: System.getenv('JC_HOME') ?: "$rootDir/.jcsdk/${jcKit}")
 ext.fetchedSdk = !(findProperty('jcHome') ?: System.getenv('JC_HOME'))
 
+// The four SDK jars the build uses, pinned by SHA-256. They are downloaded one by one
+// over HTTPS (no git, no external process) and checked before use.
+ext.jcSdkJars = [
+    'tools.jar'            : 'c627ebf2f12a89cad95124b66d001de736cdaaac795a92aa1599e1ea99522eba',
+    'json.jar'             : 'e242b18d363cf1538ef409e1fe73d77b61fd19513980bf0820293d1f61a8d20c',
+    'jctasks_tools.jar'    : 'a9b841800df218492bcad5bbc5804786b9c239e1d2689a6a4bd6f042a2b1b235',
+    'commons-cli-1.9.0.jar': 'd3f8d4fc91cf87fb528db556fd198ddda347d8161bbf0dd0f03198dcf97b9ed5',
+]
+ext.jcSdkRaw = "https://raw.githubusercontent.com/martinpaljak/oracle_javacard_sdks/${jcSdkCommit}/${jcKit}/lib/"
+
+static String sha256Hex(File f) {
+    def md = java.security.MessageDigest.getInstance('SHA-256')
+    f.withInputStream { ins ->
+        byte[] buf = new byte[65536]
+        int n
+        while ((n = ins.read(buf)) > 0) { md.update(buf, 0, n) }
+    }
+    return md.digest().encodeHex().toString()
+}
+
 tasks.register('fetchJcSdk') {
-    description = 'Fetches the Oracle Java Card SDK at a pinned commit, unless jcHome or JC_HOME is set'
+    description = 'Downloads the Oracle Java Card SDK jars at a pinned commit and checks their SHA-256, unless jcHome or JC_HOME is set'
     group = 'javacard'
-    onlyIf { fetchedSdk && !new File(sdkRoot, 'lib/tools.jar').exists() }
+    def lib = new File(sdkRoot, 'lib')
+    def sums = jcSdkJars
+    def base = jcSdkRaw
+    onlyIf { fetchedSdk && !sums.every { name, sum -> new File(lib, name).isFile() && sha256Hex(new File(lib, name)) == sum } }
     doLast {
-        def dir = sdkRoot.parentFile
-        dir.mkdirs()
-        def run = { List<String> cmd -> 
-            def p = new ProcessBuilder(cmd).directory(dir).inheritIO().start()
-            if (p.waitFor() != 0) throw new GradleException("failed: ${cmd.join(' ')}")
+        lib.mkdirs()
+        sums.each { name, sum ->
+            def dest = new File(lib, name)
+            if (dest.isFile() && sha256Hex(dest) == sum) return
+            def tmp = new File(lib, name + '.part')
+            def conn = new URL(base + name).openConnection()
+            conn.connectTimeout = 30000
+            conn.readTimeout = 60000
+            conn.inputStream.withStream { ins -> tmp.withOutputStream { it << ins } }
+            def got = sha256Hex(tmp)
+            if (got != sum) {
+                tmp.delete()
+                throw new GradleException("${name}: SHA-256 ${got} does not match the pinned ${sum}")
+            }
+            if (dest.exists()) dest.delete()
+            if (!tmp.renameTo(dest)) throw new GradleException("cannot write ${dest}")
+            logger.lifecycle("fetchJcSdk: ${name} OK (SHA-256 checked)")
         }
-        run(['git', 'init', '-q'])
-        run(['git', 'fetch', '-q', '--depth', '1', jcSdkRepo, jcSdkCommit])
-        run(['git', 'checkout', '-q', 'FETCH_HEAD'])
     }
 }
 
