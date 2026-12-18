@@ -26,7 +26,7 @@ converter would fail too. V1 also allocates no checksum array and no V2 state ar
 
 ## Build and test
 
-Gradle 8 and JDK 17+:
+Gradle 8 and JDK 17+ (full setup from a clean machine: `docs/build-from-scratch.pdf`):
 
 ```
 gradle testV1 testV2      # both test suites in jCardSim

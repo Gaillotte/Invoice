@@ -15,6 +15,8 @@ versions are the claude.ai docs and decks; these copies do not update themselves
 | `profiling-and-optimisation.md` | The same report as Markdown; its chart is not included |
 | `code-structure.pdf` | Code structure and file guide: card folders (library, applet, V1/V2), host folders (tests, oracle, host tool, profiler), build tasks, scripts, outputs |
 | `code-structure.md` | The same guide as Markdown; its repository map diagram is not included |
+| `build-from-scratch.pdf` | Building the full environment from scratch: prerequisites, SDK, tests, CAP files, measurements, real card, verification, troubleshooting |
+| `build-from-scratch.md` | The same guide as Markdown |
 
 The countermeasure IDs used in the source code comments (for example `[FI-03]`) are
 the IDs defined in the catalogue.
