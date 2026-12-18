@@ -17,7 +17,7 @@ Everything except the real-card step runs on the host with no card attached. The
 | 5. Measurements | RAM, stack, Encaps time reports | `gradle time stack` | about 15 s |
 | 6. Real card (optional) | Applet installed, personalised, checked | `scripts/card-test.sh v1` | about a minute |
 
-\*Measured on 18 December 2026 with a fresh clone, an empty SDK folder and Gradle’s dependency cache already filled. With an empty Gradle cache, add the time to download about 30 MB of dependencies, plus about 110 MB for the SDK repository.
+\*Measured on 18 December 2026 with a fresh clone, an empty SDK folder and Gradle’s dependency cache already filled. With an empty Gradle cache, add the time to download about 30 MB of dependencies, plus about 1.5 MB for the four SDK jars.
 
 The whole sequence, once the prerequisites are installed:
 
@@ -38,7 +38,7 @@ gradle time stack             # measurements
 | --- | --- | --- | --- |
 | JDK | 17 or later (21 recommended) | Compiles everything; the host code and tests target Java 17, the card code Java 8 (`--release 8`); the SDK 3.2 converter needs 17+; `javap` is used by the stack tool | OpenJDK 21.0.13 |
 | Gradle | 8.x | The build. The repository has no Gradle wrapper, so Gradle must be installed | Gradle 8.14.3 |
-| git | any recent | Clone the repository; the build also uses it to fetch the Java Card SDK | git 2.43 |
+| git | any recent | Clone the repository (the build itself does not use git) | git 2.43 |
 | Python | 3.8 or later, standard library only | `scripts/cap-time.py`, `cap-stack.py`, `gen-keccak.py` | Python 3.13 |
 | curl | any | `scripts/gp-load.sh` downloads GlobalPlatformPro once |  |
 | Bash | 4 or later | `scripts/gp-load.sh`, `scripts/card-test.sh` |  |
@@ -69,7 +69,8 @@ python3 --version    # 3.8 or later
 
 | Host | Used for |
 | --- | --- |
-| `github.com` | The repository, the Java Card SDK repository (`martinpaljak/oracle_javacard_sdks`), the GlobalPlatformPro release |
+| `github.com` | The repository, the GlobalPlatformPro release |
+| `raw.githubusercontent.com` | The four Java Card SDK jars (`martinpaljak/oracle_javacard_sdks`, pinned commit) |
 | `objects.githubusercontent.com`, `release-assets.githubusercontent.com` | The `gp.jar` download (GitHub release redirect) |
 | `maven-central.storage-download.googleapis.com`, `repo1.maven.org` | jCardSim 2.2.2, BouncyCastle 1.87, JUnit 5.11, ASM 9.8 |
 | `plugins.gradle.org`, `services.gradle.org` | Gradle itself, if installed through the network |
@@ -121,11 +122,11 @@ The CAP conversion and the off-card verifier come from the Oracle Java Card SDK 
 
 1. `gradle -PjcHome=<kit folder> ...`, a kit you already have;
 2. the `JC_HOME` environment variable;
-3. otherwise the task `fetchJcSdk` fetches it automatically, once, into `.jcsdk/`, from `github.com/martinpaljak/oracle_javacard_sdks` at a pinned commit (`b8a59c0e...`).
+3. otherwise the task `fetchJcSdk` downloads the four jars the build needs, once, into `.jcsdk/jc320v25.1_kit/lib/`, from `raw.githubusercontent.com/martinpaljak/oracle_javacard_sdks` at a pinned commit (`b8a59c0e...`), and checks each against a SHA-256 pinned in `build.gradle`.
 
 ### Automatic (default)
 
-Nothing to do. The first `gradle cap` (or `time`, `stack`) runs `fetchJcSdk`. It uses git and takes about 110 MB, because the repository holds every SDK version; only `jc320v25.1_kit` is used. Later runs reuse it. `.jcsdk/` is ignored by git.
+Nothing to do. The first `gradle cap` (or `time`, `stack`) runs `fetchJcSdk`. It downloads only `tools.jar`, `json.jar`, `jctasks_tools.jar` and `commons-cli-1.9.0.jar` (about 1.5 MB) over HTTPS, with no git and no external process. Each jar must match its pinned SHA-256: a mismatch fails the build and keeps nothing, and a damaged jar is downloaded again on the next run. Later runs reuse the jars. `.jcsdk/` is ignored by git.
 
 To fetch it on its own:
 
@@ -363,7 +364,7 @@ On a real card, the setup is correct when `card-test.sh` ends with `check` repor
 | `gradle: command not found`, or Gradle 4.x / 6.x | Distribution package too old or missing | Install Gradle 8.x (SDKMAN, Homebrew or gradle.org), or use a wrapper (step 1) |
 | `invalid source release: 17` or `release version 17 not supported` | Gradle runs on JDK 8 or 11 | Set `JAVA_HOME` to JDK 17+; check “Launcher JVM” in `gradle --version` |
 | Dependency download fails (`Could not resolve com.licel:jcardsim`) | No access to Maven Central or its Google mirror; proxy | Allow the hosts in the prerequisites, or set the proxy in `~/.gradle/gradle.properties` |
-| `fetchJcSdk` fails (`failed: git fetch ...`) | No access to github.com, or git missing | Install git and allow github.com, or use a local SDK with `JC_HOME` / `-PjcHome` |
+| `fetchJcSdk` fails (connection error, or `SHA-256 ... does not match the pinned ...`) | No access to raw.githubusercontent.com (proxy, firewall), or a download altered on the way | Allow raw.githubusercontent.com or set the proxy, then run again; or use a local SDK with `JC_HOME` / `-PjcHome`. Never edit a pinned SHA-256 to make a download pass |
 | `tools.jar` not found | `JC_HOME` points to the SDK root, not to the kit | Point it to the folder that holds `lib/tools.jar` (e.g. `.../jc320v25.1_kit`) |
 | Converter: “This package requires int support” | Expected: Keccak and the NTT use int | No fix needed; the card must support int |
 | Verifier errors | Wrong SDK version or modified export files | Use SDK 3.2 `jc320v25.1_kit` with target 3.0.5 |

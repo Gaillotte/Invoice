@@ -57,7 +57,7 @@ mlkem-javacard/
 └── build/              generated, not committed
 ```
 
-Three folders are created on first use and are also ignored by git: `.gradle/` (Gradle cache), `.jcsdk/` (the Oracle Java Card SDK fetched by `fetchJcSdk`) and `tools/` (`gp.jar`, GlobalPlatformPro, fetched by `gp-load.sh`).
+Three folders are created on first use and are also ignored by git: `.gradle/` (Gradle cache), `.jcsdk/` (the Oracle Java Card SDK jars downloaded by `fetchJcSdk`) and `tools/` (`gp.jar`, GlobalPlatformPro, fetched by `gp-load.sh`).
 
 ## On the card: library and applet
 
@@ -182,7 +182,7 @@ Used only by `gradle profileV1` / `profileV2` / `time`.
 | `testV1`, `testV2` | Run the test suite against one build | `build/reports/tests/`, `build/test-results/` |
 | `check` | `testV1` + `testV2` + `checkV1Clean` |  |
 | `checkV1Clean` | Fail if a V1 class refers to `Sec` |  |
-| `fetchJcSdk` | Fetch the Oracle Java Card SDK into `.jcsdk/`, unless `jcHome` or `JC_HOME` is set | `.jcsdk/` |
+| `fetchJcSdk` | Download the four Oracle Java Card SDK jars over HTTPS (no git), check each against its pinned SHA-256, and put them in `.jcsdk/`, unless `jcHome` or `JC_HOME` is set | `.jcsdk/` |
 | `capV1`, `capV2`, `cap` | Convert the classes to a CAP (Java Card 3.0.5), run the off-card verifier, write the SHA-256 | `build/cap/mlkem-v1.cap`, `mlkem-v2.cap`, `.sha256` |
 | `convertDebugV1/V2` | Convert with debug information, for the stack and time tools | `build/cap-debug/` |
 | `stackV1/V2`, `stack` | Worst-case stack from the debug CAP (`scripts/cap-stack.py`) | `build/reports/ram/stack-v*.txt` |
