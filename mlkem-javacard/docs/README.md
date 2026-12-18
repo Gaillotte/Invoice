@@ -1,6 +1,6 @@
 # Documents
 
-Copies of the project documents, exported on 16 December 2026. The live, editable
+Copies of the project documents, exported between 16 and 18 December 2026. The live, editable
 versions are the claude.ai docs and decks; these copies do not update themselves.
 
 | File | What it is |
@@ -13,6 +13,8 @@ versions are the claude.ai docs and decks; these copies do not update themselves
 | `countermeasure-slides.pdf` | Slide deck of the catalogue, with the V1/V2/V2.1 split |
 | `profiling-and-optimisation.pdf` | V1 Encaps profiling report: where the time goes, the changes made and their measured gains |
 | `profiling-and-optimisation.md` | The same report as Markdown; its chart is not included |
+| `code-structure.pdf` | Code structure and file guide: card folders (library, applet, V1/V2), host folders (tests, oracle, host tool, profiler), build tasks, scripts, outputs |
+| `code-structure.md` | The same guide as Markdown; its repository map diagram is not included |
 
 The countermeasure IDs used in the source code comments (for example `[FI-03]`) are
 the IDs defined in the catalogue.
