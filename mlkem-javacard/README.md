@@ -222,12 +222,14 @@ from 2,387,368 to 2,383,297 units; V1 is unchanged.
   - CBD works on 16-bit words.
 - **Where the time goes now (V1):** Keccak 45 %, NTT and inverse NTT 27 %, row products 15 %,
   compression 7 %, CBD 3 %. Method calls are below 1 % of the units (22 % before).
-- **V2 now costs 6.3 % more than V1** (23 % before its own optimisation, 2.77 M units).
+- **V2 now costs 6.1 % more than V1** (6.3 % before the debug-code cleanup, 23 % before its own
+  optimisation, 2.77 M units).
   The rest is mostly the shuffled NTT order (SC-08): a forward NTT costs 93,600 units against
   82,400 in V1, an inverse NTT 101,000 against 89,700. The inline checksums (FI-06) cost about
   7,400 units per row, and the shuffled CBD 21,000 units in all.
-- **Code size** grows to 12,720 B (V1) and 15,106 B (V2) of loaded code, mostly the unrolled
-  Keccak round (6,572 B). RAM does not grow.
+- **Code size** grew to 12,720 B (V1) and 15,106 B (V2) of loaded code, mostly the unrolled
+  Keccak round (6,572 B). RAM did not grow. With PQ-SUCI and the cleanup it is now 14,262 B
+  and 16,895 B.
 - **Not included:**
   - the APDU transfer: GET_CT returns 1,088 B, which takes about 0.1 s at 115 kbit/s
     (contact T=1) and about 1.2 s at 9,600 bit/s;
