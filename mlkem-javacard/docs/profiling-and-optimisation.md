@@ -189,20 +189,20 @@ All figures are reproduced by `gradle time cap stack` and the RAM test; the repo
 
 ### Figures since this report
 
-The tables above record the optimisation as it was measured. Two later changes moved the size and RAM figures, but not the Encaps work in V1:
+The tables above record the optimisation as it was measured. Three later changes moved the figures:
 
 - **PQ-SUCI** added an emulated GET IDENTITY command that conceals the SUPI with ML-KEM-768 (see the PQ-SUCI design document).
-- **Cleanup**: V2’s debug code (derandomised m, K export) moved to a V1-only class left out of the V2 CAP, and dead helpers were removed.
+- **Cleanup**: V2’s debug code (derandomised m, K export) moved to a V1-only class left out of the V2 CAP, and dead helpers were removed. Then the review against the coding guidelines (see the code review report) kept the Keccak sponge position in a local and moved the sponge’s four variables from NVM fields into its transient state: V1 Encaps fell by 12,758 units and about 1,300 NVM writes per Encaps went away; named constants, one error handler and in-order key loading added a little code.
 
 | Measured now | V1 | V2 |
 | --- | --- | --- |
-| Loaded code | 14,262 B | 16,895 B (+2,633 B, +18 %) |
-| Transient RAM | 4,010 B | 4,174 B |
-| Stack, worst case (GET IDENTITY path) | 388 B in 10 frames, about 448 B with VM overhead | 398 B in 10 frames, about 458 B |
-| Encaps, weighted units | 2,246,301 (unchanged) | 2,383,297 at most |
-| Java Card bytecodes per Encaps | 1,635,807 | 1,768,012 at most |
-| Encaps at 0.5–2 M units/s | 1.1–4.5 s | 1.2–4.8 s (+6.1 %) |
-| GET IDENTITY, weighted units | 2,248,834 | about 2,386,832 at most |
+| Loaded code | 14,550 B | 17,055 B (+2,505 B, +17 %) |
+| Transient RAM | 4,018 B | 4,182 B |
+| Stack, worst case (GET IDENTITY path) | 384 B in 10 frames, about 444 B with VM overhead | 388 B in 10 frames, about 448 B |
+| Encaps, weighted units | 2,233,543 | 2,370,550 at most |
+| Java Card bytecodes per Encaps | 1,629,969 | 1,762,170 at most |
+| Encaps at 0.5–2 M units/s | 1.1–4.5 s | 1.2–4.7 s (+6.1 %) |
+| GET IDENTITY, weighted units | 2,236,133 | about 2,374,121 at most |
 
 ## Limits and next steps
 

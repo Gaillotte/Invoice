@@ -10,7 +10,7 @@ This document proposes a **post-quantum SUCI (PQ-SUCI)** that replaces the ECIES
 
 The library already fits this use well: it encapsulates to one fixed peer key, and in a SUCI scheme the peer is always the same home network public key.
 
-**Status, 19 December 2026: implemented in V1 and V2.** Profile PQ-A, the commands below and the host SIDF are in the repository and pass 103 tests in each build (96 when first implemented). The KPIs are now measured (see *Measured KPIs*). Where the build differs from the first proposal, the section says so: 255-byte chunks with GET RESPONSE, no extended length; the SIDF in `src/host` instead of `src/oracle`; the KDF checked against BouncyCastle instead of the TS 33.501 Annex C.4 data.
+**Status, 19 December 2026: implemented in V1 and V2.** Profile PQ-A, the commands below and the host SIDF are in the repository and pass 107 tests in each build (96 when first implemented). The KPIs are now measured (see *Measured KPIs*). Where the build differs from the first proposal, the section says so: 255-byte chunks with GET RESPONSE, no extended length; the SIDF in `src/host` instead of `src/oracle`; the KDF checked against BouncyCastle instead of the TS 33.501 Annex C.4 data.
 
 **In scope**
 
@@ -149,7 +149,7 @@ The existing commands stay. The applet gains one standard command and two propri
 | 7A | PREPARE\_SUCI | none | none | Computes the next SUCI in advance, while the ME is idle |
 | 7C | SUCI\_DET | m (32 B) | none | V1 debug only: prepares the SUCI for a given m, for known-answer tests. Absent from V2 (6D00) |
 
-The home network public key is loaded with the existing LOAD\_EK and COMMIT\_EK commands, so its checks (modulus check, Â precomputation, V2 issuer MAC) apply unchanged.
+The home network public key is loaded with the existing LOAD\_EK and COMMIT\_EK commands, so its checks (modulus check, Â precomputation, V2 issuer MAC) apply unchanged. LOAD\_EK parts must arrive in order; a part at offset 0 restarts the load, so a power cut during personalisation is recovered by starting again.
 
 The exact P2 coding of the SUCI context and the response format of GET IDENTITY must follow the TS 31.102 release the target ME implements; the emulation keeps them in two constants so they can be aligned without touching the rest of the code.
 
@@ -275,7 +275,7 @@ All in `SuciTest` and `HostFlowTest`, run in both builds by `gradle check`. Resu
 | Command errors | No HN key or no SUPI: 6985; bad scheme or digit: 6A80; wrong length: 6700; wrong P1/P2: 6A86; CLA 00 only for GET RESPONSE | both |
 | Personalisation | V2 needs the issuer MAC, refuses the V1 form and refuses after LOCK; SUCI\_DET absent | V2 |
 | Corrupted SUPI in NVM | V2: 6FA0 before any output, attack counter + 1. V1: no check, it conceals the wrong identity | both |
-| Error drops the SUCI | V2: any error between GET IDENTITY and GET RESPONSE discards the partly read SUCI | V2 |
+| Error drops the SUCI | Any error between GET IDENTITY and GET RESPONSE discards the partly read SUCI (V2 from the start, V1 since the code review); a power cut drops it too | V2 |
 | Host flow | `perso` with the SUPI, `suci-check`, `prepareSuci`, header fields; V2 refuses SET\_SUPI after LOCK | both |
 | RAM and time | `RamUsageTest` runs 2 GET IDENTITY and finds no allocation after install; the time profile counts SET\_SUPI, GET IDENTITY and GET RESPONSE | both |
 
@@ -303,7 +303,7 @@ The SUCI adds only 2,533 units (V1) and 2,873 units (V2) of bytecode to the Enca
 
 The RAM stays well inside the “current RAM + 10 %” budget used for the earlier optimisations, and V1 stays under its 4 KB target (4,010 B). The stack grows by about 52 B because the SUCI builder adds two call levels above Encaps. The code is inside the estimate. The card time is dominated by Encaps, which is why precomputation matters: with PREPARE\_SUCI sent while the ME is idle, the ME only waits for five APDU exchanges.
 
-**After the code cleanup.** The table records PQ-SUCI as first measured. A later cleanup moved V2’s debug code (derandomised m, K export) into a V1-only class left out of the V2 CAP, and removed dead helpers. The loaded code is now **14,262 B for V1 and 16,895 B for V2**, and V2’s slowest ENCAPS takes 2,383,297 units (GET IDENTITY with computation about 2,386,832), so V2 costs 6.1 % more than V1. RAM, stack, NVM and the V1 units are unchanged.
+**After the code cleanup.** The table records PQ-SUCI as first measured. A later cleanup moved V2’s debug code (derandomised m, K export) into a V1-only class left out of the V2 CAP, and removed dead helpers. The review against the coding guidelines then added named constants, one error handler for both builds, in-order key loading and an install-time RAM check, and moved the Keccak sponge variables into RAM. The loaded code is now **14,550 B for V1 and 17,055 B for V2**; RAM is 4,018 B and 4,182 B, the stack about 444 B and 448 B. ENCAPS takes 2,233,543 units in V1 and at most 2,370,550 in V2; GET IDENTITY with computation about 2,236,133 and 2,374,121. V2 costs 6.1 % more than V1, and NVM is unchanged.
 
 ## Standards alignment and open points
 

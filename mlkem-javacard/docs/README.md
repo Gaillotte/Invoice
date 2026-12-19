@@ -23,6 +23,8 @@ versions are the claude.ai docs and decks; these copies do not update themselves
 | `test-and-coverage.md` | The same document as Markdown; its coverage chart is not included |
 | `coding-guidelines.pdf` | Coding guidelines for efficient and robust embedded and Java Card code: general embedded rules, Java Card platform, performance, RAM/NVM/stack budgets, robustness and security, build structure, testing, review checklist |
 | `coding-guidelines.md` | The same document as Markdown |
+| `code-review.pdf` | Review of the card code against the coding guidelines: the 10 findings fixed, the 7 deviations kept and why, the tests added, the measured impact, and what remains to check on a real card |
+| `code-review.md` | The same review as Markdown |
 
 The countermeasure IDs used in the source code comments (for example `[FI-03]`) are
 the IDs defined in the catalogue.

@@ -67,7 +67,7 @@ Java Card looks like Java but runs on a few kilobytes of RAM, with objects in pe
 | JC-13 | Should | Mark constant tables `static final` arrays; on most converters they go into the static field image once, not into each instance. |
 | JC-14 | Must | Target the oldest Java Card version that the fleet runs, convert with that converter, and run the off-card verifier on every CAP. |
 
-**Example from this repository.** The ML-KEM applet allocates all 4,010 B (V1) of transient RAM in the constructor, and a test sends three Encaps and two GET IDENTITY commands, then checks that the simulator allocated nothing more (JC-01).
+**Example from this repository.** The ML-KEM applet allocates all 4,018 B (V1) of transient RAM in the constructor, and a test sends three Encaps and two GET IDENTITY commands, then checks that the simulator allocated nothing more (JC-01).
 
 ## Performance on Java Card
 
@@ -119,7 +119,7 @@ RAM is the scarcest resource: a typical card gives an applet 2 to 10 KB of trans
 | MEM-09 | Should | Keep a total of RAM plus stack, in case a card counts the stack against the same memory. |
 | MEM-10 | Should | Choose between NVM and RAM per buffer: data fixed after personalisation goes to NVM; data that changes per command goes to RAM (JC-02). |
 
-**Measured on the ML-KEM-768 applet.** One Encaps fits in 4,010 B of transient RAM (V1), against about 15 KB for a straight port of the reference C code. The techniques were MEM-02 to MEM-04: the public matrix kept in NVM, the noise vector packed, one shared work polynomial, Keccak state in 200 B. The worst-case stack is 388 B over 10 frames; one leaf, the unrolled Keccak permutation, takes 200 B of it (MEM-07). The build reports all three figures on every run (MEM-08).
+**Measured on the ML-KEM-768 applet.** One Encaps fits in 4,018 B of transient RAM (V1), against about 15 KB for a straight port of the reference C code. The techniques were MEM-02 to MEM-04: the public matrix kept in NVM, the noise vector packed, one shared work polynomial, Keccak state and sponge variables in 208 B. The worst-case stack is 384 B over 10 frames; one leaf, the unrolled Keccak permutation, takes 200 B of it (MEM-07). The build reports all three figures on every run (MEM-08).
 
 ## Robustness and security
 
@@ -194,7 +194,7 @@ Test on the host first, where it is fast, then confirm on the real card, where t
 | TST-10 | Must | Before release, measure on the target card: command times, RAM and NVM available after install, and, for hardened builds, timing (TVLA) and fault campaigns. |
 | TST-11 | Should | Fuzz the APDU interface on the simulator and the card: no crash, no unexpected status word, no data leak. |
 
-**Example.** This repository runs 103 tests in each build, with JaCoCo coverage plus exact per-line execution counts: 98.6 % of card lines are covered, and each uncovered line is listed with its reason (TST-04).
+**Example.** This repository runs 107 tests in each build, with JaCoCo coverage plus exact per-line execution counts: 98.5 % of card lines are covered, and each uncovered line is listed with its reason (TST-04).
 
 ## Review checklist
 

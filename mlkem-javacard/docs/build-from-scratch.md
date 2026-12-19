@@ -211,8 +211,8 @@ Outputs:
 
 | File | What it is |
 | --- | --- |
-| `build/cap/mlkem-v1.cap` (+ `.sha256`) | V1 CAP file, about 64.2 KB on disk, 14,262 B loaded |
-| `build/cap/mlkem-v2.cap` (+ `.sha256`) | V2 CAP file, about 74.2 KB on disk, 16,895 B loaded |
+| `build/cap/mlkem-v1.cap` (+ `.sha256`) | V1 CAP file, about 66.1 KB on disk, 14,550 B loaded |
+| `build/cap/mlkem-v2.cap` (+ `.sha256`) | V2 CAP file, about 75.6 KB on disk, 17,055 B loaded |
 | `build/libs/mlkem-host.jar` | Runnable host tool, BouncyCastle included |
 | `build/libs/mlkem-javacard-v1.jar`, `-v2.jar` | Card classes as plain jars (from `assemble`) |
 
@@ -245,9 +245,9 @@ Expected figures (the values in the docs and README):
 
 |  | V1 | V2 |
 | --- | --- | --- |
-| Transient RAM (applet) | 4,010 B | 4,174 B |
-| Worst-case stack | 448 B | 458 B |
-| Weighted units per Encaps | 2,246,301 | 2,387,368 |
+| Transient RAM (applet) | 4,018 B | 4,182 B |
+| Worst-case stack | 444 B | 448 B |
+| Weighted units per Encaps | 2,233,543 | 2,370,550 |
 | Encaps estimate at 2 / 1 / 0.5 M units/s | 1.12 / 2.25 / 4.50 s | 1.20 / 2.40 / 4.79 s |
 | Weighted units per GET IDENTITY (new PQ-SUCI) | 2,248,834 | about 2,390,000 (varies with the shuffling) |
 
@@ -345,14 +345,14 @@ The setup is correct when all of the following hold:
 | Check | Where | Expected |
 | --- | --- | --- |
 | Build result | console | `BUILD SUCCESSFUL` |
-| Tests | `build/test-results/testV1`, `testV2` | 103 tests each, 0 failures (29 and 4 skipped) |
+| Tests | `build/test-results/testV1`, `testV2` | 107 tests each, 0 failures (29 and 4 skipped) |
 | V1 is clean | console | `checkV1Clean: no V1 class refers to Sec` |
 | V2 is clean | console | `checkV2Clean: no V2 class refers to Debug` |
 | CAP files | `build/cap/` | `mlkem-v1.cap`, `mlkem-v2.cap` and two `.sha256` files |
 | Off-card verifier | console | `Verification completed with 0 warnings and 0 errors`, once per CAP |
 | RAM | `build/reports/ram/ram-v*.txt` | “Transient RAM, applet total” 4010 B (V1), 4174 B (V2) |
-| Stack | `build/reports/ram/stack-v*.txt` | “about 448 B” (V1), “about 458 B” (V2) |
-| Time | `build/reports/time/time-v*.txt` | weighted units, slowest run: 2,246,301 (V1), 2,387,368 (V2) |
+| Stack | `build/reports/ram/stack-v*.txt` | “about 444 B” (V1), “about 448 B” (V2) |
+| Time | `build/reports/time/time-v*.txt` | weighted units, slowest run: 2,233,543 (V1), 2,370,550 (V2) |
 | Host tool | `java -jar build/libs/mlkem-host.jar` | prints its usage |
 
 This exact sequence was last run on 19 December 2026, with PQ-SUCI, on a fresh clone with an empty `.jcsdk/`: `check cap hostJar` took about 20 s and `time stack` about 15 s, every check above passed, and the figures matched.
