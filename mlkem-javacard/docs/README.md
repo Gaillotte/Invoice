@@ -17,8 +17,8 @@ versions are the claude.ai docs and decks; these copies do not update themselves
 | `code-structure.md` | The same guide as Markdown; its repository map diagram is not included |
 | `build-from-scratch.pdf` | Building the full environment from scratch: prerequisites, SDK, tests, CAP files, measurements, real card, verification, troubleshooting |
 | `build-from-scratch.md` | The same guide as Markdown |
-| `pq-suci-design.pdf` | Design proposal: post-quantum 5G SUCI with ML-KEM-768 on the card, returned by GET IDENTITY (scheme, applet extension, V1/V2 security, SIDF emulator, tests, estimated KPIs, plan) |
-| `pq-suci-design.md` | The same proposal as Markdown; its flow diagram is not included |
+| `pq-suci-design.pdf` | Post-quantum 5G SUCI with ML-KEM-768 on the card, returned by GET IDENTITY: scheme, applet commands, V1/V2 security, SIDF on the host, tests, measured KPIs, implementation notes and plan status |
+| `pq-suci-design.md` | The same document as Markdown; its flow diagram is not included |
 
 The countermeasure IDs used in the source code comments (for example `[FI-03]`) are
 the IDs defined in the catalogue.

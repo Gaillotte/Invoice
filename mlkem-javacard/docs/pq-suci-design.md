@@ -10,6 +10,8 @@ This document proposes a **post-quantum SUCI (PQ-SUCI)** that replaces the ECIES
 
 The library already fits this use well: it encapsulates to one fixed peer key, and in a SUCI scheme the peer is always the same home network public key.
 
+**Status, 19 December 2026: implemented in V1 and V2.** Profile PQ-A, the commands below and the host SIDF are in the repository and pass 96 tests in each build. The KPIs are now measured (see *Measured KPIs*). Where the build differs from the first proposal, the section says so: 255-byte chunks with GET RESPONSE, no extended length; the SIDF in `src/host` instead of `src/oracle`; the KDF checked against BouncyCastle instead of the TS 33.501 Annex C.4 data.
+
 **In scope**
 
 - A KEM-based protection scheme with the same structure as Profiles A and B: same key derivation, encryption and MAC, ML-KEM in place of ECDH.
@@ -127,7 +129,7 @@ The roles are those of 5G when the USIM computes the SUCI (the option where the 
 | Card applet | `MLKEMApplet` extended with PQ-SUCI, V1 or V2 | HN public key `ek` (and the precomputed Â), key identifier, MCC, MNC, routing indicator, MSIN |
 | ME | The phone; here the host tool `mlkem-host` over PC/SC, or the jCardSim tests | Nothing secret |
 | Serving network | Not emulated: it only forwards the SUCI | Nothing secret |
-| Home network SIDF | A host emulator built on BouncyCastle ML-KEM (`src/oracle`) | HN private key `dk` |
+| Home network SIDF | A host emulator, `org.pqc.host.Suci` (`src/host`), with BouncyCastle ML-KEM Decaps | HN private key `dk` |
 
 The card side reuses the library unchanged: the home network key is the “fixed peer” that `registerPeer` checks and stores, with Â precomputed in NVM. Each SUCI is one `encaps` call with a fresh `m`, so two SUCIs of the same subscriber are unlinkable.
 
@@ -141,10 +143,11 @@ The existing commands stay. The applet gains one standard command and two propri
 
 | INS | Command | Data in | Data out | Notes |
 | --- | --- | --- | --- | --- |
-| 78 | GET IDENTITY | none; P1 = 00, P2 = SUCI identity context | SUCI (about 1,109 B) | Emulates TS 31.102 §7.5. Returns the precomputed SUCI if one is ready, otherwise computes it first |
-| C0 | GET RESPONSE | none | Next part of the SUCI | Needed when the response does not fit one APDU (see below) |
-| 16 | SET\_SUPI | MCC+MNC (3 B), routing indicator (2 B), MSIN in BCD (5 B), HN key identifier (1 B), scheme identifier (1 B) | none | Personalisation. V2: followed by an HMAC-SHA-256 under the issuer key, refused after LOCK |
-| 7A | PREPARE\_SUCI | none | none | Optional: computes the next SUCI in advance, while the ME is idle |
+| 78 | GET IDENTITY | none; P1 = 00, P2 = 01 (SUCI context) | SUCI, 1,109 B: first 255 B, then `61xx` | Emulates TS 31.102 §7.5. Returns the prepared SUCI if one is waiting and unread, otherwise computes a new one first. Other P1/P2: 6A86 |
+| C0 | GET RESPONSE | none; CLA 00 or 80 | Next part of the SUCI, up to 255 B | Refused (6985) when no SUCI is partly read |
+| 16 | SET\_SUPI | MCC+MNC (3 B), routing indicator (2 B), MSIN in BCD (5 B), HN key identifier (1 B), scheme identifier 0x0C (1 B) | none | Personalisation. BCD digits 0–9 or filler F, else 6A80. V2: followed by an HMAC-SHA-256 under the issuer key, refused after LOCK |
+| 7A | PREPARE\_SUCI | none | none | Computes the next SUCI in advance, while the ME is idle |
+| 7C | SUCI\_DET | m (32 B) | none | V1 debug only: prepares the SUCI for a given m, for known-answer tests. Absent from V2 (6D00) |
 
 The home network public key is loaded with the existing LOAD\_EK and COMMIT\_EK commands, so its checks (modulus check, Â precomputation, V2 issuer MAC) apply unchanged.
 
@@ -152,12 +155,9 @@ The exact P2 coding of the SUCI context and the response format of GET IDENTITY 
 
 ### Sending a 1.1 KB response
 
-A short APDU response carries at most 256 bytes, so the SUCI needs more than one exchange:
+A short APDU response carries at most 256 bytes, so the SUCI needs more than one exchange. **As built**, GET IDENTITY sends the first 255 bytes with status `61xx` (xx = bytes left, `00` while 256 or more remain), and the ME fetches the rest with GET RESPONSE, as for any long USIM response: 1,109 B = 4 × 255 + 89, so five exchanges. A 2-byte transient counter keeps the read position. Responses are capped at 255 bytes, like GET\_CT: jCardSim refuses a 256-byte response, and ISO 7816-4 allows a card to return fewer bytes than Le=00 asks for.
 
-- **Extended length** (T=1, or contactless): if the platform supports `javacardx.apdu.ExtendedLength`, GET IDENTITY returns the whole SUCI at once (Le = 0x000000).
-- **Otherwise** (T=0, short APDUs only): GET IDENTITY returns the first 256 bytes with status `61xx` (more data); the ME fetches the rest with GET RESPONSE, as it does for any long USIM response. The applet keeps the read position in a 2-byte transient counter.
-
-Both paths read from the same buffer, so the build supports both.
+**Extended length is not built.** The `javacardx.apdu.ExtendedLength` path of the proposal (the whole SUCI in one response on T=1 or contactless) needs a platform and reader that support it and cannot be tested in jCardSim 2.2.2. The chaining path works on every card and reader, so it is the only one for now; extended length can be added in the same `send` method, since both read from the same buffers.
 
 ### Building the SUCI on the card
 
@@ -182,16 +182,17 @@ Encaps takes about 1.1 to 4.5 s on a card (see the KPIs), which the ME would oth
 
 ### Memory
 
-| Item | Kind | Size | Note |
+| Item | Kind | Size, measured | Note |
 | --- | --- | --- | --- |
-| HN public key `ek`, Â, H(ek) | NVM | 5,824 B | Existing peer-key storage, unchanged |
-| SUPI data (MCC, MNC, routing indicator, MSIN, key id, scheme id) | NVM | 12 B (+ 6 B checksum in V2) | New |
-| SUCI ready flag, read position | RAM | 3 B | New |
-| KDF output and keystream | RAM | 80 B | New; wiped after each SUCI |
-| Header and tail of the SUCI | RAM | 21 B | New |
-| Ciphertext `c` | RAM | 1,088 B | Existing buffer, now CLEAR\_ON\_RESET |
-| Optional NVM copy of the SUCI | NVM | 1,109 B | Only for the survives-power-off variant |
-| Optional second HN key, for key rollover | NVM | 5,824 B | Only if two HN keys must be active at once |
+| HN public key `ek`, Â, H(ek) | NVM | 5,824 B (V2: + 48 B checksums) | Existing peer-key storage, unchanged |
+| SUPI record (`Suci.supi`) | NVM | 12 B (V2: + 4 B checksum) | New, written by SET\_SUPI in one transaction |
+| SUCI ready flag and read position (`Suci.st`) | RAM, clear on reset | 4 B | New |
+| KDF output and keystream (`Suci.kdf`) | RAM, clear on deselect | 80 B | New; wiped after each SUCI |
+| Header and tail of the SUCI (`Suci.io`) | RAM, clear on reset | 21 B | New |
+| Ciphertext `c` | RAM, clear on reset | 1,088 B | Existing buffer, was clear on deselect |
+| AES key | RAM, key object | 16 B | The existing session key object, reused and cleared after one block |
+| Optional NVM copy of the SUCI | NVM | 1,109 B | Not built: survives-power-off variant |
+| Optional second HN key, for key rollover | NVM | 5,824 B | Not built |
 
 ## V1 and V2: SUCI-specific security
 
@@ -232,61 +233,75 @@ The design adds no new long-term secret to the card: the HN key is public, and t
 
 ## Host side: SIDF emulator, host tool and tests
 
-### Home network SIDF emulator (`src/oracle`)
+### Home network SIDF emulator (`src/host`)
 
-A new `SuciSidf` class next to `MlKemOracle`, on BouncyCastle and the JDK:
+**As built**, the SIDF is the class `org.pqc.host.Suci`, on plain JDK crypto (SHA-256, AES, HmacSHA256), with ML-KEM Decaps passed in as a function `c → K`. The same code then runs with BouncyCastle in `mlkem-host` and with the test oracle in jCardSim, without crossing the oracle’s class-loader boundary with anything but Strings. It:
 
-- parses the SUCI header (SUPI type, MCC/MNC, routing indicator, scheme identifier, key identifier) and selects the private key `dk` by key identifier;
-- `K = ML-KEM.Decaps(dk, c)`, X9.63 KDF with SHA-256, HMAC-SHA-256 tag check in constant time, AES-128-CTR decryption;
-- returns the SUPI (IMSI digits), or a rejection reason (unknown scheme, unknown key, bad tag).
+- encodes the 12-byte SET\_SUPI record from MCC, MNC, MSIN, routing indicator and key id (TS 24.008 PLMN coding, BCD with F filler);
+- parses the SUCI header (SUPI type, MCC/MNC, routing indicator, scheme identifier, key identifier);
+- de-conceals: `K = Decaps(dk, c)`, X9.63 KDF with SHA-256, HMAC-SHA-256 tag check in constant time, AES-128-CTR decryption; returns the IMSI, or throws on a bad tag or an unknown scheme;
+- builds the SUCI a card must return for a given (K, c), for the known-answer tests.
 
-It stays behind the existing class-loader boundary, so only Strings cross it, as for `MlKemOracle`.
+`SuciCheck` runs N rounds of GET IDENTITY and de-concealment on a card, like `Check` does for Encaps. Selecting `dk` by key identifier is left to the caller: the tool takes one key.
 
 ### Host tool (`src/host`)
 
-| New command | What it does |
+| Command | What it does |
 | --- | --- |
 | `mlkem-host keygen PREFIX` | Existing: also serves as the home network key pair (`PREFIX.ek.hex`, `PREFIX.dk.hex`) |
-| `mlkem-host suci-perso --ek FILE --mcc 001 --mnc 01 --msin 0123456789 --ri 0 --key-id 1` | LOAD\_EK, COMMIT\_EK and SET\_SUPI (V2: with the issuer MACs) |
-| `mlkem-host get-identity` | GET IDENTITY, with GET RESPONSE chaining when needed; prints the SUCI in hex |
-| `mlkem-host deconceal --dk FILE --suci HEX` | SIDF emulation: prints the SUPI or the rejection reason |
-| `mlkem-host suci-check --dk FILE --runs N` | N rounds of GET IDENTITY then de-concealment; checks the SUPI, that every SUCI differs, and reports the time per SUCI |
+| `mlkem-host perso --ek FILE --mcc 001 --mnc 01 --msin 0123456789 [--ri 0] [--key-id 1] [--lock]` | LOAD\_EK, COMMIT\_EK, SET\_SUPI, then LOCK (V2: with the issuer MACs). On V2 the SUPI must be set before LOCK, so this is the usual way |
+| `mlkem-host suci-perso --mcc … --mnc … --msin …` | SET\_SUPI alone (V2: refused after LOCK) |
+| `mlkem-host get-identity` | GET IDENTITY, with GET RESPONSE chaining; prints the SUCI in hex |
+| `mlkem-host deconceal --dk FILE --suci HEX\|FILE` | SIDF only, no card: prints the IMSI and the header, or the rejection reason |
+| `mlkem-host suci-check --dk FILE [--imsi DIGITS] [--runs N]` | N rounds of GET IDENTITY then de-concealment; checks the IMSI and that every SUCI differs, and reports the time per SUCI |
 
-`MlkemCard` gets a `getIdentity()` method that hides the chaining, and `scripts/card-test.sh` gets a `--suci` option that runs the SUCI round on a real card.
+`MlkemCard` gains `setSupi`, `prepareSuci` and `getIdentity` (which hides the chaining). `scripts/card-test.sh` always runs the SUCI round on a real card: it personalises the test SUPI 001-01-0123456789 with the peer key, then runs `suci-check` after the Encaps check.
 
 ### Test plan (jCardSim, both builds)
 
+All in `SuciTest` and `HostFlowTest`, run in both builds by `gradle check`. Result: 13 SUCI tests in each build (V1: 2 skipped as V2-only; V2: 1 skipped as V1-only) and 1 host-flow test, all passing.
+
 | Test | Checks | Build |
 | --- | --- | --- |
-| Symmetric part against the standard | The KDF, AES-CTR and HMAC pipeline reproduces the Profile A test data of TS 33.501 Annex C.4 when fed its shared secret | both |
-| Known answer | With a given `m` (debug command) and an ACVP key, the SUCI equals the one computed on the host from the ACVP `K` and `c` | V1 |
-| Round trip | 100 SUCIs from the card, each de-concealed by the SIDF to the right SUPI | both |
-| Unlinkability | All SUCIs differ; only the header repeats | both |
-| Tampering | Any changed byte in `c`, the encrypted MSIN or the tag is rejected by the SIDF | both |
-| Single use | A precomputed SUCI is returned once; the next GET IDENTITY returns a new one | both |
-| Long response | Extended-length and 61xx/GET RESPONSE paths give the same bytes; wrong offsets are refused | both |
-| Personalisation | SET\_SUPI format checks; V2 needs the issuer MAC and refuses after LOCK | both / V2 |
-| Fault simulation | Corrupted Â, corrupted SUPI data, skipped encryption or MAC: no SUCI leaves the card, the attack counter grows | V2 |
-| Debug absent | The deterministic SUCI command does not exist | V2 |
-| RAM and time | `RamUsageTest` and the time estimate cover the SUCI path | both |
+| KDF against an independent implementation | The X9.63 KDF matches BouncyCastle `KDF2BytesGenerator` with SHA-256 on random inputs, with and without SharedInfo. Replaces the TS 33.501 Annex C.4 check of the proposal: that test data was not reachable from the build environment, and Annex C.4 covers the ECDH profiles only | both |
+| SUPI encoding | PLMN coding for 2- and 3-digit MNC, BCD and filler, bad input refused | both |
+| Known answer | For 5 ACVP Encaps vectors, the SUCI from SUCI\_DET equals the one the host computes from the ACVP `K` and `c` | V1 |
+| Round trip and unlinkability | 20 SUCIs de-concealed by the SIDF to the right IMSI; c, encrypted MSIN and tag all differ each time | both |
+| Tampering | One changed bit in `c`, the encrypted MSIN or the tag is rejected by the SIDF; so is the wrong HN key | both |
+| Single use | After a full read GET RESPONSE is refused; a partial read then GET IDENTITY gives a new SUCI | both |
+| Chaining | Le 00, 255, 100 and 37, GET RESPONSE with CLA 00 and 80, and the exact `61xx` sequence | both |
+| Precomputation | A prepared SUCI is the one returned, also after a reselect | both |
+| Encaps interaction | ENCAPS discards a prepared SUCI; a SUCI ends the Encaps session | both |
+| Command errors | No HN key or no SUPI: 6985; bad scheme or digit: 6A80; wrong length: 6700; wrong P1/P2: 6A86; CLA 00 only for GET RESPONSE | both |
+| Personalisation | V2 needs the issuer MAC, refuses the V1 form and refuses after LOCK; SUCI\_DET absent | V2 |
+| Corrupted SUPI in NVM | V2: 6FA0 before any output, attack counter + 1. V1: no check, it conceals the wrong identity | both |
+| Error drops the SUCI | V2: any error between GET IDENTITY and GET RESPONSE discards the partly read SUCI | V2 |
+| Host flow | `perso` with the SUPI, `suci-check`, `prepareSuci`, header fields; V2 refuses SET\_SUPI after LOCK | both |
+| RAM and time | `RamUsageTest` runs 2 GET IDENTITY and finds no allocation after install; the time profile counts SET\_SUPI, GET IDENTITY and GET RESPONSE | both |
 
-## Estimated KPIs
+Faults on Â were already covered by the countermeasure tests; skipped encryption or MAC steps are covered by the V2 checks in code (control-flow counter, double tag, encrypted ≠ plain) but have no dedicated fault-injection test yet.
 
-The starting point is the applet as measured today (V1 / V2). The SUCI additions are **estimates** until the implementation is measured with the same tools (`RamUsageTest`, `gradle stack`, `gradle time`, CAP sizes).
+## Measured KPIs
 
-| KPI | Today, measured (V1 / V2) | With PQ-SUCI, estimated (V1 / V2) | Basis of the estimate |
+Measured on the built applet with the same tools as before: `RamUsageTest` in jCardSim, `gradle stack` and `gradle time` on the CAP files, and the CAP components as loaded. The proposal’s estimates are kept in the last column for comparison. The time units are deterministic in V1, because the cost does not depend on the random values; V2 varies slightly with its shuffling.
+
+| KPI | Before PQ-SUCI (V1 / V2) | With PQ-SUCI, measured (V1 / V2) | Estimated in the proposal |
 | --- | --- | --- | --- |
-| Loaded code | 12,720 B / 15,106 B | +1.5 to 2.5 KB / +2 to 3 KB | SUCI builder, KDF, HMAC helper, 3 commands, chaining; V2 adds checks and gating |
-| Transient RAM | 3,905 B / 4,069 B | about 4,025 B / 4,190 B (+3 %) | 80 B KDF and keystream, 21 B header and tail, 3 B state, 16 B AES key; `c` reuses the existing buffer |
-| Stack | 396 B / 404 B | about +32 B | One more call level for the SUCI builder |
-| NVM data | 5,824 B / 5,904 B | +12 B / +18 B | SUPI data, and its checksum in V2 |
-| NVM, optional |  | +1,109 B; +5,824 B | SUCI kept across power-off; a second HN key for rollover |
-| Time per SUCI at 2 / 1 / 0.5 M units/s | Encaps: 1.12 / 2.25 / 4.50 s and 1.20 / 2.40 / 4.79 s | Encaps + under 0.1 s | The added work is native SHA-256 over about 2.3 KB, one AES block and a short HMAC, plus a few thousand bytecode units of glue |
-| Time seen by the ME with precomputation |  | about one APDU round trip per 256 B | The SUCI is ready before GET IDENTITY |
-| APDU exchanges for one SUCI |  | 1 (extended length) or 5 (256 B chunks) | 1,109 B response |
-| SUCI size on the air | Profile A: 53 B | 1,109 B (PQ-A), 1,142 B (PQ-B) | See the sizes table |
+| Loaded code | 12,720 B / 15,106 B | 14,426 B / 17,039 B (+1,706 B / +1,933 B) | +1.5 to 2.5 KB / +2 to 3 KB |
+| Transient RAM | 3,905 B / 4,069 B | 4,010 B / 4,174 B (+105 B, +2.7 % / +2.6 %) | about 4,025 B / 4,190 B |
+| Stack, worst case | 396 B / 404 B (Encaps) | 448 B / 458 B (PREPARE\_SUCI or GET IDENTITY, 10 frames) | about +32 B |
+| NVM data | 5,824 B / 5,872 B + 32 B key | 5,836 B / 5,888 B + 32 B key (+12 B / +16 B) | +12 B / +18 B |
+| ENCAPS, weighted units (slowest run) | 2,246,240 / 2,387,302 | 2,246,301 / 2,387,368 (+61 / +66) | unchanged |
+| GET IDENTITY with computation, weighted units | – | 2,248,834 / 2,390,241 | Encaps + a few thousand |
+| GET IDENTITY time at 2 / 1 / 0.5 M units/s | – | about 1.1 / 2.3 / 4.5 s (V1); 1.2 / 2.4 / 4.8 s (V2) | Encaps + under 0.1 s |
+| SET\_SUPI, weighted units | – | 837 / 3,785 (V2: HMAC check, transaction) | – |
+| The four GET RESPONSE, weighted units | – | 7,614 / 7,871 | – |
+| APDU exchanges for one SUCI | – | 5 (255 B chunks) | 1 (extended length) or 5 |
+| SUCI size on the air | Profile A: 53 B | 1,109 B (PQ-A) | 1,109 B |
 
-The RAM stays well inside the “current RAM + 10 %” budget used for the earlier optimisations. The card time is dominated by Encaps, which is why precomputation matters: with it, the ME only waits for the transfer of 1.1 KB.
+The SUCI adds only 2,533 units (V1) and 2,873 units (V2) of bytecode to the Encaps it contains. The rest of the added work is native: SHA-256 over 2 × 1,124 B (about 36 compression blocks) for the KDF, one AES block and an HMAC over 5 bytes (4 more SHA-256 blocks). The time model counts each native call at a fixed cost, so it underestimates the two long hashes; at 10 to 50 µs per block on a card’s SHA-256 engine they add about 0.4 to 2 ms, still far below the Encaps time.
+
+The RAM stays well inside the “current RAM + 10 %” budget used for the earlier optimisations, and V1 stays under its 4 KB target (4,010 B). The stack grows by about 52 B because the SUCI builder adds two call levels above Encaps. The code is inside the estimate. The card time is dominated by Encaps, which is why precomputation matters: with PREPARE\_SUCI sent while the ME is idle, the ME only waits for five APDU exchanges.
 
 ## Standards alignment and open points
 
@@ -312,16 +327,16 @@ The RAM stays well inside the “current RAM + 10 %” budget used for the earli
 
 ## Development plan
 
-Each step ends with the full suite green in both builds (`gradle check cap`), as for the earlier work.
+Each step ends with the full suite green in both builds (`gradle check cap`), as for the earlier work. Status on 19 December 2026: S1 to S5 done in the simulator, S6 done except the run on a real card, S7 not started.
 
-| Step | Work | Deliverable | Done when |
+| Step | Work | Deliverable | Status |
 | --- | --- | --- | --- |
-| S1 | Host SIDF emulator and the symmetric pipeline (X9.63 KDF, AES-CTR, HMAC) | `SuciSidf` in `src/oracle`, SUCI parser | It reproduces the Profile A test data of TS 33.501 Annex C.4 from its shared secret |
-| S2 | SUCI builder on the card, V1 | KDF, AES-CTR, shared HMAC helper, SUCI encoding around the ciphertext buffer; deterministic SUCI debug command | Known-answer test against ACVP-based expected SUCIs; 100-SUCI round trip through the SIDF |
-| S3 | Commands | GET IDENTITY, GET RESPONSE chaining and extended length, SET\_SUPI, PREPARE\_SUCI, single use | Long-response, personalisation and single-use tests pass |
-| S4 | V2 hardening | SET\_SUPI under issuer MAC, SUPI checksum, control-flow counter over the SUCI path, verify after compute, output gating | Fault-simulation tests: no SUCI leaves the card after any injected fault; `checkV1Clean` still passes |
-| S5 | Measurements and docs | RAM, stack, time and code size of the SUCI path; this document updated with measured values; design doc, catalogue and slides updated | Measured KPIs inside the budget (RAM + 10 %) |
-| S6 | Host tool and real card | `suci-perso`, `get-identity`, `deconceal`, `suci-check`; `card-test.sh --suci` | SUCI round trip on a real card through a PC/SC reader |
-| S7 (option) | Extensions | PQ-B hybrid with P-256 ECDH; SUCI kept in NVM across power-off; second HN key slot | Same tests extended to the options |
+| S1 | Host SIDF emulator and the symmetric pipeline (X9.63 KDF, AES-CTR, HMAC) | `Suci` in `src/host`, SUCI parser | Done. KDF checked against BouncyCastle; the Annex C.4 check is not done (test data not reachable) |
+| S2 | SUCI builder on the card, V1 | `Suci` and `Hmac` in `src/main`: KDF, AES-CTR, shared HMAC helper, SUCI streamed around the ciphertext buffer; SUCI\_DET | Done: known-answer test on ACVP vectors, 20-SUCI round trip |
+| S3 | Commands | GET IDENTITY, GET RESPONSE chaining, SET\_SUPI, PREPARE\_SUCI, single use | Done, chaining only: extended length not built |
+| S4 | V2 hardening | SET\_SUPI under issuer MAC, SUPI checksum, control-flow counter over the SUCI path, verify after compute, output gating | Done; `checkV1Clean` passes |
+| S5 | Measurements and docs | RAM, stack, time and code size; this document; README and code-structure guide | Done: measured KPIs above, inside the budget |
+| S6 | Host tool and real card | `perso` with SUPI, `suci-perso`, `get-identity`, `deconceal`, `suci-check`; SUCI round in `card-test.sh` | Tool done and tested in the simulator; real-card run not done (no reader here) |
+| S7 (option) | Extensions | PQ-B hybrid with P-256 ECDH; SUCI kept in NVM across power-off; second HN key slot; extended length | Not started |
 
-S1 to S4 can be done fully in the simulator. S6 needs the reader and a card with int support, as listed in the build-from-scratch guide. The open points 1 to 3 (GET IDENTITY coding, long responses on the ME, radio message size) need a real ME and a lab network and are best checked in parallel with S3.
+S6 needs a reader and a card with int support, as listed in the build-from-scratch guide. The open points 1 to 3 (GET IDENTITY coding, long responses on the ME, radio message size) need a real ME and a lab network.

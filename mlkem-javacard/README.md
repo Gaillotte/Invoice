@@ -2,7 +2,9 @@
 
 An ML-KEM-768 (FIPS 203) **encapsulation-only** library and applet for Java Card
 Classic 3.0.4+ with `int` support. The card encapsulates to one fixed peer key
-registered at personalisation.
+registered at personalisation. On top of it the applet computes a **post-quantum 5G SUCI**
+(PQ-SUCI, profile PQ-A): the SUPI concealed with ML-KEM-768 instead of ECIES, returned by
+an emulated GET IDENTITY (see [`docs/pq-suci-design.pdf`](docs/pq-suci-design.pdf)).
 
 Both versions are built from one source tree:
 
@@ -11,7 +13,8 @@ Both versions are built from one source tree:
 | Sources | `src/main` + `src/v1` | `src/main` + `src/v2` |
 | `Config.HARDENED` | `false` | `true` |
 | Peer key registration | `LOAD_EK` + `COMMIT_EK` | `LOAD_EK` + `COMMIT_EK` with issuer HMAC-SHA-256 + `LOCK` |
-| Debug commands | `ENCAPS_DET`, `GET_K` | removed by the compiler |
+| Debug commands | `ENCAPS_DET`, `GET_K`, `SUCI_DET` | removed by the compiler |
+| PQ-SUCI SUPI record | `SET_SUPI` | `SET_SUPI` with issuer HMAC-SHA-256, before `LOCK` |
 | Side-channel / fault countermeasures | none (constant-time code only) | see below |
 
 `Config.HARDENED` is a `static final boolean`, so `javac` removes every V2 branch
@@ -72,20 +75,23 @@ SDK 3.2 converter, `-target 3.0.5 -i`; both CAPs pass the off-card verifier:
 
 | Component | V1 | V2 | Δ |
 |---|---|---|---|
-| Method (bytecode) | 11,177 B | 13,320 B | +2,143 B |
-| ConstantPool | 421 B | 493 B | +72 B |
-| RefLocation | 410 B | 571 B | +161 B |
+| Method (bytecode) | 12,520 B | 14,837 B | +2,317 B |
+| ConstantPool | 561 B | 629 B | +68 B |
+| RefLocation | 597 B | 815 B | +218 B |
 | StaticField (NTT and Keccak tables) | 488 B | 488 B | 0 |
-| Header, Directory, Import, Applet, Class | 224 B | 234 B | +10 B |
-| **Loaded code** | **12,720 B** | **15,106 B** | **+2,386 B (+19 %)** |
+| Header, Directory, Import, Applet, Class | 260 B | 270 B | +10 B |
+| **Loaded code** | **14,426 B** | **17,039 B** | **+2,613 B (+18 %)** |
 
-Before the performance work (see Encaps time) the loaded code was 6,805 B (V1) and
-8,376 B (V2); the unrolled Keccak round accounts for most of the growth.
+PQ-SUCI (`Suci`, `Hmac` and five commands) added 1,706 B (V1) and 1,933 B (V2): the
+Encaps applet alone was 12,720 B and 15,106 B. Before the performance work (see Encaps
+time) the loaded code was 6,805 B (V1) and 8,376 B (V2); the unrolled Keccak round
+accounts for most of that growth.
 
-The `.cap` files themselves are larger (about 53 KB for V1, 63 KB for V2) because they
+The `.cap` files themselves are larger (about 64 KB for V1, 75 KB for V2) because they
 also carry the class files and the Descriptor component, which GlobalPlatformPro does
 not send to the card. On top of the code, an installed instance holds about 5.8 KB of
-persistent data (ek, Â, H(ek)); V2 adds 48 B of matrix checksums.
+persistent data (ek, Â, H(ek)) and the 12 B SUPI record; V2 adds 48 B of matrix checksums
+and 4 B of SUPI checksum.
 
 The SDK comes from `-PjcHome=<kit dir>` or `$JC_HOME`; otherwise the build downloads
 the four `jc320v25.1_kit` jars it uses (about 1.5 MB) once, at a pinned commit of
@@ -103,22 +109,27 @@ and `gradle stack` (`scripts/cap-stack.py`, report in `build/reports/ram/stack-v
 
 | | V1 | V2 |
 |---|---|---|
-| Transient arrays, clear on deselect | 3,889 B | 4,053 B |
+| Transient arrays, clear on deselect | 2,881 B | 3,045 B |
+| Transient arrays, clear on reset (ciphertext, SUCI header/tail and state) | 1,113 B | 1,113 B |
 | Session key (AES-128, transient) | 16 B | 16 B |
-| **Transient RAM allocated by the applet** | **3,905 B** | **4,069 B** |
-| Java Card stack, worst case (frames only) | 348 B, 8 frames | 356 B, 8 frames |
-| Stack with 6 B VM overhead per frame | about 396 B | about 404 B |
-| **Transient RAM + stack** | **about 4.3 KB** | **about 4.5 KB** |
+| **Transient RAM allocated by the applet** | **4,010 B** | **4,174 B** |
+| Java Card stack, worst case (frames only) | 388 B, 10 frames | 398 B, 10 frames |
+| Stack with 6 B VM overhead per frame | about 448 B | about 458 B |
+| **Transient RAM + stack** | **about 4.4 KB** | **about 4.6 KB** |
+
+PQ-SUCI added 105 B of RAM (80 B KDF output, 21 B SUCI header and tail, 4 B state) and
+moved the 1,088 B ciphertext buffer to clear-on-reset, so a prepared SUCI survives a
+reselect. Before it: 3,905 B and 4,069 B, stack 396 B and 404 B.
 
 - **Transient RAM** is read from jCardSim: it records every transient array, and the test
   names each one through the applet's fields. V2 adds `rnd` (160 B of random bytes drawn per Encaps for
   the countermeasures: shuffled order, delays, randomised loops) and the 4 B control-flow and output-gate state. The test
-  also checks that three full sessions allocate nothing more [LG-13], and fails if V1 passes
+  also checks that three full sessions and two GET IDENTITY allocate nothing more [LG-13], and fails if V1 passes
   4 KB or V2 passes 4.5 KB.
 - **Stack** comes from the converted CAP: each method header gives the words the card's VM
   reserves (arguments, locals, operand stack). The script follows the call graph from
-  `process()` to the deepest path, which is an Encaps through SHAKE into the Keccak
-  permutation (`Keccak.permute` alone takes 200 B: 94 locals, the unrolled round). The per-frame overhead depends on
+  `process()` to the deepest path, which is a SUCI computation (PREPARE_SUCI or GET IDENTITY)
+  through Encaps and SHAKE into the Keccak permutation (`Keccak.permute` alone takes 200 B: 94 locals, the unrolled round). The per-frame overhead depends on
   the VM; native API code (SHA-256, AES, RNG) is not counted.
 - Compared with the design estimate for the Balanced profile (3,656 B), V1 uses 249 B more:
   209 B are the applet's own buffers (m and K 64 B, KDF/HMAC scratch 128 B, flags 1 B,
@@ -127,7 +138,7 @@ and `gradle stack` (`scripts/cap-stack.py`, report in `build/reports/ram/stack-v
   cards the Java stack is a separate area and does not count against
   `getAvailableMemory(MEMORY_TYPE_TRANSIENT_DESELECT)`; the transient figure is what that
   call must return at install.
-- NVM data, for comparison: 5,824 B (V1) and 5,872 B plus a 32 B issuer key (V2).
+- NVM data, for comparison: 5,836 B (V1) and 5,888 B plus a 32 B issuer key (V2).
 
 ## Encaps time
 
@@ -148,13 +159,21 @@ The profile and the optimisations are explained in
 
 | One ENCAPS command | V1 first build | **V1 now** | V2 first build | **V2 now** |
 |---|---|---|---|---|
-| Java Card bytecodes executed (measured) | 3,553,052 | **1,635,781** | 3,607,651 | **1,770,501** |
+| Java Card bytecodes executed (measured) | 3,553,052 | **1,635,807** | 3,607,651 | **1,770,532** |
 | Weighted units (V2: slowest of 20 runs) | 6.66 M | **2.25 M** | 6.73 M | **2.39 M** |
 | Time at 2 M simple bytecodes/s | 3.3 s | **1.1 s** | 3.4 s | **1.2 s** |
 | Time at 1 M simple bytecodes/s | 6.7 s | **2.2 s** | 6.7 s | **2.4 s** |
 | Time at 0.5 M simple bytecodes/s | 13.3 s | **4.5 s** | 13.5 s | **4.8 s** |
 | Peer-key registration, one-off, at 1 M/s | 18.2 s | **4.8 s** | 18.8 s | **4.9 s** |
-| Transient RAM + worst-case stack | 4,317 B | **4,301 B** | 4,485 B | **4,473 B** |
+| Transient RAM + worst-case stack | 4,317 B | **4,458 B** | 4,485 B | **4,632 B** |
+| GET IDENTITY with a new SUCI, weighted units | – | **2.25 M** | – | **2.39 M** |
+| GET IDENTITY at 2 / 1 / 0.5 M/s | – | **1.1 / 2.3 / 4.5 s** | – | **1.2 / 2.4 / 4.8 s** |
+
+The "now" columns include PQ-SUCI. It costs Encaps a few dozen units (V1 2,246,301 against
+2,246,240 before; V2 2,387,368 against 2,387,302), and the RAM + stack row now holds the
+SUCI path (before it: 4,301 B and 4,473 B). A SUCI adds 2,533 (V1) and 2,873 (V2) units of
+bytecode to its Encaps, plus native SHA-256 over about 2.2 KB for the KDF; PREPARE_SUCI
+lets the ME take that time while idle.
 
 - **Weights, in simple bytecodes** (assumed): local and short operations 1, `int` operations 2,
   multiply 3, array access 3, field access 2, invoke 10, return 3. The 0.5 to 2 M/s speed is
@@ -219,11 +238,16 @@ java -jar build/libs/mlkem-host.jar keygen peer             # peer.ek.hex, peer.
 java -jar build/libs/mlkem-host.jar perso --ek peer.ek.hex [--lock]   # V2: MLKEM_ISSUER_KEY
 java -jar build/libs/mlkem-host.jar check --dk peer.dk.hex --runs 10
 java -jar build/libs/mlkem-host.jar info | encaps
+# PQ-SUCI: the peer key is the home network key
+java -jar build/libs/mlkem-host.jar perso --ek peer.ek.hex --mcc 001 --mnc 01 --msin 0123456789 [--lock]
+java -jar build/libs/mlkem-host.jar get-identity                    # SUCI in hex
+java -jar build/libs/mlkem-host.jar suci-check --dk peer.dk.hex --imsi 001010123456789
+java -jar build/libs/mlkem-host.jar deconceal --dk peer.dk.hex --suci HEX   # SIDF, no card
 ```
 
 `scripts/card-test.sh v1|v2 [--key ISD] [--reader NAME] [--lock] [--keep]` runs it all:
-build, install through the ISD, smoke test, fresh peer key, personalisation, Encaps
-checked against host Decaps, then delete. With `--lock`, V2's peer key is locked for good.
+build, install through the ISD, smoke test, fresh peer key, personalisation with a test
+SUPI, Encaps checked against host Decaps, SUCIs de-concealed on the host, then delete. With `--lock`, V2's peer key is locked for good.
 
 ## APDU interface (CLA 80)
 
@@ -238,8 +262,14 @@ checked against host Decaps, then delete. With `--lock`, V2's peer key is locked
 | 26 | GET_K | — | debug | 6D00 |
 | 30 | ENCRYPT | n × 16 B, max 240 | AES-128-CBC, zero IV | same |
 | 40 | GET_INFO | — | version, state, attack counter | same |
+| 16 | SET_SUPI | MCC/MNC 3 B, RI 2 B, MSIN BCD 5 B, key id, scheme 0x0C | yes | + issuer HMAC 32 B; before LOCK only |
+| 78 | GET IDENTITY | P1 00, P2 01; returns 255 B of the 1,109 B SUCI, then 61xx | yes | after SUPI checksum and output gate |
+| C0 | GET RESPONSE | CLA 00 or 80; next part of the SUCI | yes | same |
+| 7A | PREPARE_SUCI | — : computes the next SUCI in advance | yes | same |
+| 7C | SUCI_DET | m, 32 B: prepares a deterministic SUCI | debug | 6D00 |
 
-K is never sent (except by the V1 debug command). The session key is the first 16
+A SUCI is sent once: after its last byte, or any V2 error, it is gone; GET IDENTITY then
+computes a new one. K is never sent (except by the V1 debug command). The session key is the first 16
 bytes of SHA-256(K ‖ 01) and is held in a transient AES key object.
 
 V2 install parameters: the application data must be the 32-byte issuer HMAC key.
@@ -267,10 +297,15 @@ V2 install parameters: the application data must be the 32-byte issuer HMAC key.
 | SE-02 | Keys held in Key objects | issuer key, session key |
 | SE-05 | RNG output non-constant check | `checkRandom` |
 | — | CBD non-zero count check (stuck noise sampler) | `MLKEM768.sampleNoise` |
+| FI-06 | PQ-SUCI: SUPI record checksum, checked before each SUCI | `Suci.build` |
+| FI-03, FI-04, FI-05 | PQ-SUCI: control-flow counter over KDF, AES, MAC and header; tag computed twice; encrypted MSIN ≠ plain MSIN | `Suci.build` |
+| FI-10 | PQ-SUCI: SUCI released only once every check passed | `Suci.send` |
+| LG-03, LG-05 | PQ-SUCI: SET_SUPI under the issuer HMAC, refused after LOCK | `setSupi` |
 
 ## Documents
 
-Design document, countermeasure catalogue and both slide decks: see [`docs/`](docs/README.md).
+Design document, countermeasure catalogue, both slide decks, the PQ-SUCI design, the
+code-structure guide and the build-from-scratch guide: see [`docs/`](docs/README.md).
 
 ## Limitations (read before any evaluation)
 

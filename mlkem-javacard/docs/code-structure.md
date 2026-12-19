@@ -40,6 +40,8 @@ mlkem-javacard/
 │   │   ├── Codec.java           encodings, Compress
 │   │   ├── Sampler.java         SampleNTT, PRF, CBD (eta = 2)
 │   │   ├── MLKEM768.java        peer-key registration, Encaps
+│   │   ├── Hmac.java            HMAC-SHA-256 on SHA-256
+│   │   ├── Suci.java            PQ-SUCI builder and output
 │   │   └── MLKEMApplet.java     APDU commands, life cycle
 │   ├── v1/java/org/pqc/mlkem/   CARD, V1 only
 │   │   ├── Config.java          HARDENED = false
@@ -50,7 +52,7 @@ mlkem-javacard/
 │   ├── test/java/org/pqc/mlkem/ HOST: JUnit suite
 │   ├── test/resources/          NIST ACVP vectors
 │   ├── oracle/java/.../oracle/  HOST: BouncyCastle peer
-│   ├── host/java/.../host/      HOST: mlkem-host CLI
+│   ├── host/java/.../host/      HOST: mlkem-host CLI, SIDF
 │   └── prof/java/.../prof/      HOST: profiler agent
 ├── scripts/            HOST: shell and Python tools
 ├── docs/               documents (Markdown + PDF)
@@ -61,7 +63,7 @@ Three folders are created on first use and are also ignored by git: `.gradle/` (
 
 ## On the card: library and applet
 
-Folder: `src/main/java/org/pqc/mlkem/`, Java package `org.pqc.mlkem`. These six files are the card code. They use only the Java Card 3.0.5 API (`javacard.framework`, `javacard.security`, `javacardx.crypto`) and compile to Java 8 class files for the converter. One CAP file holds both the library and the applet, in one package.
+Folder: `src/main/java/org/pqc/mlkem/`, Java package `org.pqc.mlkem`. These eight files are the card code. They use only the Java Card 3.0.5 API (`javacard.framework`, `javacard.security`, `javacardx.crypto`) and compile to Java 8 class files for the converter. One CAP file holds the library, the PQ-SUCI code and the applet, in one package.
 
 ### Library
 
@@ -77,25 +79,39 @@ The library is the five classes that compute ML-KEM-768 Encaps (FIPS 203, Algori
 
 ### Applet
 
-`MLKEMApplet.java` (398 lines) is the applet. It installs the library, holds the peer key and the session key, and serves these commands (CLA 0x80). AID: `F0504F53544D4C4B454D01`.
+`MLKEMApplet.java` (529 lines) is the applet. It installs the library, holds the peer key and the session key, and serves these commands (CLA 0x80; GET RESPONSE also CLA 0x00). AID: `F0504F53544D4C4B454D01`.
 
 | INS | Command | Role |
 | --- | --- | --- |
 | 10 | LOAD\_EK | Load part of the 1,184-byte peer key (P1P2 = offset) |
 | 12 | COMMIT\_EK | Register the loaded key. V2 needs an HMAC-SHA-256 of the key under the issuer key |
 | 14 | LOCK | V2 only: no more registration, for good |
+| 16 | SET\_SUPI | PQ-SUCI: store the 12-byte SUPI record (MCC/MNC, routing indicator, MSIN, key id, scheme). V2: with the issuer HMAC, before LOCK |
 | 20 | ENCAPS | One Encaps with a fresh m from the card RNG; K becomes the session key |
 | 22 | GET\_CT | Read the 1,088-byte ciphertext (P1P2 = offset) |
 | 24 | ENCAPS\_DET | V1 debug only: Encaps with a given m (test vectors) |
 | 26 | GET\_K | V1 debug only: return K |
 | 30 | ENCRYPT | AES-128-CBC under a key derived from K |
 | 40 | GET\_INFO | Version, life-cycle state, attack counter |
+| 78 | GET IDENTITY | PQ-SUCI: P2 = 01; returns the 1,109-byte SUCI, first 255 B then `61xx` |
+| 7A | PREPARE\_SUCI | PQ-SUCI: compute the next SUCI ahead of GET IDENTITY |
+| 7C | SUCI\_DET | V1 debug only: prepare a SUCI with a given m (known-answer tests) |
+| C0 | GET RESPONSE | PQ-SUCI: next part of the SUCI |
 
 In V2 the applet also applies the catalogue’s logical countermeasures: authenticated registration, a one-way life cycle, strict parsing, K never output, output gating, hardened state values, an attack counter with self-termination, and wiping on every exception.
 
+### PQ-SUCI
+
+Two more classes in the same folder implement the post-quantum SUCI of `docs/pq-suci-design.pdf` (profile PQ-A): ML-KEM-768 Encaps to the home network key, X9.63 KDF, AES-128-CTR of the MSIN and an 8-byte HMAC tag, returned by GET IDENTITY.
+
+| File | Lines | Purpose | Main entry points |
+| --- | --- | --- | --- |
+| `Suci.java` | 305 | Holds the SUPI record and builds one SUCI: Encaps through the library, the KDF over K and c, the MSIN encryption, the tag and the header. Streams the 1,109 bytes from the library’s ciphertext buffer and a 21-byte header-and-tail buffer, 255 B per APDU, and forgets the SUCI once sent. V2 adds the SUPI checksum, the control-flow steps, the double tag and the output gate. | `setSupi`, `build`, `send`, `drop`, `fresh`, `pending` |
+| `Hmac.java` | 42 | HMAC-SHA-256 on the platform SHA-256, for cards without a native HMAC. Used by the SUCI tag in both builds and by the V2 issuer MAC checks (`Sec.verifyHmac`). | `compute` |
+
 ### What the card code depends on
 
-`MLKEMApplet` → `MLKEM768` → `Sampler`, `Poly`, `Codec`, `Keccak`. `MLKEMApplet`, `MLKEM768`, `Poly` and `Sampler` also read `Config.HARDENED` and call `Sec`, which come from the V1 or V2 folder described next. `Keccak` and `Codec` are the same in both builds.
+`MLKEMApplet` → `Suci` → `MLKEM768` → `Sampler`, `Poly`, `Codec`, `Keccak`, and `MLKEMApplet` → `MLKEM768` for ENCAPS. `Suci` and `Sec` (V2) use `Hmac`. `MLKEMApplet`, `Suci`, `MLKEM768`, `Poly` and `Sampler` also read `Config.HARDENED` and call `Sec`, which come from the V1 or V2 folder described next. `Keccak`, `Codec` and `Hmac` are the same in both builds.
 
 ## On the card: the V1 and V2 variants
 
@@ -142,9 +158,10 @@ A JUnit 5 suite that runs the applet and the library inside the jCardSim 2.2.2 s
 | `EncapsTest.java` | Known-answer | Library Encaps against the NIST ACVP vectors in `src/test/resources/acvp-mlkem768-encap.txt`. Passing in both builds proves V1 and V2 give the same ciphertext. |
 | `AppletTest.java` | Applet | Every APDU command: state checks, lengths, bad keys, Encaps then Decaps by the peer then AES; V1 debug commands; V2 issuer MAC, lock, absent debug commands, self-termination. |
 | `CountermeasureTest.java` | Fault simulation | Corrupts Â, t̂ and checksums: V2 must refuse to output, V1 silently gives a wrong result. Also checks that randomisation does not change the result and that the control-flow counter reaches its expected value. |
-| `HostFlowTest.java` | End-to-end | The host tool’s flow (`MlkemCard`, `Check`) over the simulator instead of a reader: personalise then check, wrong peer key, wrong issuer key. |
-| `RamUsageTest.java` | Measurement | Counts every transient (RAM) and persistent (NVM) array and Key object the applet allocates. Writes `build/reports/ram/ram-v1.txt` and `ram-v2.txt`. |
-| `EncapsTimeTest.java` | Measurement | Runs one Encaps under the profiling agent; skipped in the normal suites. Feeds the time estimate. |
+| `SuciTest.java` | PQ-SUCI | KDF against BouncyCastle, SUPI encoding, V1 known answers from ACVP vectors, round trip through the host SIDF, tampering, single use, GET RESPONSE chaining, precomputation, command errors, V2 issuer MAC and LOCK, corrupted SUPI (V2: 6FA0). |
+| `HostFlowTest.java` | End-to-end | The host tool’s flow (`MlkemCard`, `Check`, `SuciCheck`) over the simulator instead of a reader: personalise then check, wrong peer key, wrong issuer key, personalise with a SUPI then `suci-check`. |
+| `RamUsageTest.java` | Measurement | Counts every transient (RAM) and persistent (NVM) array and Key object the applet allocates, and checks that Encaps and GET IDENTITY allocate nothing more. Writes `build/reports/ram/ram-v1.txt` and `ram-v2.txt`. |
+| `EncapsTimeTest.java` | Measurement | Runs Encaps, SET\_SUPI, GET IDENTITY and GET RESPONSE under the profiling agent; skipped in the normal suites. Feeds the time estimate. |
 
 ### Reference peer: `src/oracle/java/org/pqc/oracle/`
 
@@ -156,9 +173,11 @@ Built by `gradle hostJar` into `build/libs/mlkem-host.jar` (with the oracle and 
 
 | File | Purpose |
 | --- | --- |
-| `HostCli.java` | Command line: `keygen`, `info`, `perso` (register the peer key, optional `--lock`), `encaps`, `check`. In V2, `perso` needs the issuer key from `MLKEM_ISSUER_KEY` or `--issuer-key-file`. |
-| `MlkemCard.java` | Card client: AID, the APDU of each command, state values, response parsing. |
+| `HostCli.java` | Command line: `keygen`, `info`, `perso` (register the peer key, optionally the SUPI, optional `--lock`), `encaps`, `check`; PQ-SUCI: `suci-perso`, `get-identity`, `suci-check`, `deconceal`. In V2, `perso` and `suci-perso` need the issuer key from `MLKEM_ISSUER_KEY` or `--issuer-key-file`. |
+| `MlkemCard.java` | Card client: AID, the APDU of each command, state values, response parsing, GET RESPONSE chaining. |
 | `Check.java` | End-to-end check: Encaps on the card, Decaps by the peer, then an AES block encrypted by the card and decrypted on the host. |
+| `Suci.java` | PQ-SUCI host side, plain JDK: SUPI record encoding, SUCI parsing, X9.63 KDF, the expected SUCI for (K, c), and the home network SIDF (de-concealment, with Decaps passed in). |
+| `SuciCheck.java` | End-to-end check: GET IDENTITY on the card, de-concealment on the host, expected IMSI, every SUCI different. |
 | `Transport.java` | Interface for sending an APDU. The tests implement it over jCardSim. |
 | `PcscTransport.java` | `Transport` over `javax.smartcardio` (PC/SC). |
 
@@ -199,7 +218,7 @@ Common runs: `gradle check cap` (tests and CAP files), `gradle time stack` (meas
 | File | Language | Purpose |
 | --- | --- | --- |
 | `gp-load.sh` | Bash | Loads the CAP into a real card through the ISD with GlobalPlatformPro (`tools/gp.jar`, downloaded on first use). Actions: `list`, `load`, `install`, `instance`, `delete`, `smoke`. Options: `--key` (ISD key), `--reader`, `--cap`, `--gp`, `--dry-run`. V2 install takes the issuer key from `MLKEM_ISSUER_KEY` or `--issuer-key-file`. |
-| `card-test.sh` | Bash | End-to-end test on a real card: `gradle cap hostJar`, then install with `gp-load.sh`, `mlkem-host keygen`, `perso`, `check`, `info`, and delete unless `--keep`. |
+| `card-test.sh` | Bash | End-to-end test on a real card: `gradle cap hostJar`, then install with `gp-load.sh`, `mlkem-host keygen`, `perso`, `check`, `info`, suci-check (PQ-SUCI with the test SUPI 001-01-0123456789), and delete unless `--keep`. |
 | `cap-time.py` | Python | Encaps time estimate: maps the profiler’s bytecode counts onto the Java Card bytecode of the debug CAP and applies a weighted cost model. Called by `gradle timeV1/V2`. |
 | `cap-stack.py` | Python | Worst-case Java Card stack: frame sizes from the CAP method headers, call graph from the class files. Called by `gradle stackV1/V2`. |
 | `gen-keccak.py` | Python | Generates the straight-line Keccak round inside `Keccak.java`, between the BEGIN GENERATED and END GENERATED markers. Run it by hand after changing the generator. |
@@ -233,6 +252,8 @@ Each document is kept as Markdown and PDF. `docs/README.md` is the index.
 | `countermeasure-catalogue.md` / `.pdf` | Countermeasures for certification and lab evaluation, by ID |
 | `countermeasure-slides.pdf` | The catalogue as slides |
 | `profiling-and-optimisation.md` / `.pdf` | V1 and V2 profile, cost model, optimisations and their gains |
+| `pq-suci-design.md` / `.pdf` | PQ-SUCI: ML-KEM-768 SUCI with GET IDENTITY, design, implementation notes and measured KPIs |
+| `build-from-scratch.md` / `.pdf` | Setting up the full environment and building from a fresh clone |
 | `code-structure.md` / `.pdf` | This guide |
 
 ### `README.md` (project root)
@@ -258,3 +279,4 @@ Quick start, measured code size, RAM and Encaps time of V1 and V2, how to load t
 | Measure RAM and stack | `gradle testV1 testV2 stack` → `build/reports/ram/` |
 | Estimate Encaps time | `gradle time` → `build/reports/time/`; cost model in `scripts/cap-time.py` |
 | Read the design or the countermeasures | `docs/` |
+| Change the PQ-SUCI scheme or GET IDENTITY | src/main/java/org/pqc/mlkem/Suci.java (card), src/host/.../Suci.java (SIDF); tests in SuciTest.java |
