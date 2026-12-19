@@ -21,6 +21,8 @@ versions are the claude.ai docs and decks; these copies do not update themselves
 | `pq-suci-design.md` | The same document as Markdown; its flow diagram is not included |
 | `test-and-coverage.pdf` | Test suite and code coverage: test environment, catalogue of every test, coverage method (JaCoCo and exact agent counts), results per class and build, analysis of the code not run, traceability of commands and countermeasures to tests, limits |
 | `test-and-coverage.md` | The same document as Markdown; its coverage chart is not included |
+| `coding-guidelines.pdf` | Coding guidelines for efficient and robust embedded and Java Card code: general embedded rules, Java Card platform, performance, RAM/NVM/stack budgets, robustness and security, build structure, testing, review checklist |
+| `coding-guidelines.md` | The same document as Markdown |
 
 The countermeasure IDs used in the source code comments (for example `[FI-03]`) are
 the IDs defined in the catalogue.
