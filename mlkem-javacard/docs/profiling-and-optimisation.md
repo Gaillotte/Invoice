@@ -44,9 +44,102 @@ The profile counts every Java Card bytecode that one ENCAPS command executes. Th
 | Invoke | 10 | Frame set-up, argument copy, firewall check |
 | Return | 3 | Frame tear-down |
 
-Time = units ÷ speed, plus the cost of the native calls. The speed range, 0.5 to 2 M units per second, comes from the design document. Phase 0 of the plan measures the speed, the weights and the native costs on the target card. The bytecode counts and the ratios between versions do not depend on these assumptions.
+Time = units ÷ speed, plus the cost of the native calls. The speed range, 0.5 to 2 M units per second, comes from the design document. Phase 0 of the plan measures the speed, the weights and the native costs on the target card. The next section gives the method in full. The bytecode counts and the ratios between versions do not depend on these assumptions.
 
-`gradle time` reproduces every number in this document. Its reports go to `build/reports/time/`.
+`gradle time` reproduces every number in this document from a clean build. Its reports go to `build/reports/time/`.
+
+## How the time is estimated
+
+No card was timed. The time of a command is computed from what it executes, with one formula:
+
+**time = weighted units ÷ speed + native call cost**
+
+The weighted units come from measured bytecode counts; the speed, the weights and the native costs are assumptions. `gradle time` runs the whole chain for each build: `convertDebugV1/V2`, then `profileV1/V2`, then `scripts/cap-time.py`.
+
+### Inputs
+
+| Input | Produced by | What it holds |
+| --- | --- | --- |
+| Debug CAP, `build/cap-debug/` | `gradle convertDebugV1/V2` (the Oracle converter with `-debug`) | The Java Card bytecode of every method (Method component) and each method’s line-number table (Debug component) |
+| Execution counts, `build/reports/time/prof-v1.tsv` and `prof-v2.tsv` | `gradle profileV1/V2`: `EncapsTimeTest` under the agent of `src/prof` | For each class-file instruction of the card classes: method, source line, opcode, called method, the Encaps line running at the time, and how often it ran in each command. One extra row per Java Card API method called. |
+
+`EncapsTimeTest` runs, in this order: peer-key registration, 20 ENCAPS commands, GET\_CT, SET\_SUPI, three GET IDENTITY with a new SUCI and a GET RESPONSE. Each command gets its own column of counts. The host decapsulates every ciphertext, so the instrumented code is checked to still compute the right result.
+
+### Step 1: count the class-file bytecodes
+
+The agent rewrites the card classes when jCardSim loads them, with ASM. Before every instruction it inserts a call to a counter keyed by (method, source line, opcode, context). The context is the line of `MLKEM768.encaps` or `MLKEMApplet.encaps` that is running, which gives the per-phase split. Calls into the Java Card API are counted per API method, because on a card they run as native code, not as bytecode. The counting does not change what the card code computes.
+
+### Step 2: map the counts to the card’s bytecode
+
+The card does not run the class files. The converter rewrites them: `iadd` + `i2s` becomes `sadd`, a short `i++` becomes `sinc`, `aload_0` + `getfield` becomes `getfield_s_this`, and so on. A class-file count is therefore not a card count: for V1, 1,803,511 class-file bytecodes per Encaps become 1,629,994 Java Card bytecodes.
+
+`cap-time.py` decodes every method body of the debug CAP with the opcode table of the JCVM 3.0.5 specification, and checks that each body decodes to exactly its length. Each Java Card instruction gets its source line from the method’s line table and its class from its opcode. Then, for every (method, line):
+
+**Java Card executions of the line = (class-file executions on the line ÷ class-file instructions on the line) × Java Card instructions on the line, per class**
+
+In words, the mean execution count of the line’s class-file instructions is applied to the line’s Java Card instructions. This is exact for straight-line code. On a loop header, which mixes instructions run once (the initialisation) with instructions run on each pass (the test and the increment), it is close but not exact. The report gives the share of executed class-file bytecodes on lines with no card code: 0.000 % for both builds, so nothing is dropped.
+
+### Step 3: weight the bytecodes
+
+A *unit* is the time of one simple bytecode, such as a local load or a short add. Each Java Card bytecode class gets a weight in units. One V1 ENCAPS:
+
+| Bytecode class | Opcodes | Weight | Executed | Units |
+| --- | --- | --- | --- | --- |
+| Local variable and `short` operations | `sload`, `sstore`, `sadd`, `sconst`, `sinc`, `dup`, … | 1 | 1,186,071 | 1,186,071 |
+| `int` operations | `iload`, `iadd`, `ishl`, `s2i`, `i2s`, `icmp`, … | 2 | 222,592 | 445,184 |
+| Multiply, divide | `smul`, `imul`, `sdiv`, `irem`, … | 3 | 44,274 | 132,823 |
+| Array load or store | `baload`, `sastore`, `arraylength`, … | 3 | 133,786 | 401,357 |
+| Field and static access | `getfield_*`, `putstatic_*`, … | 2 | 9,125 | 18,249 |
+| Branches | `if*`, `goto`, switches | 1 | 31,285 | 31,285 |
+| Invoke | `invokevirtual`, `invokestatic`, … | 10 | 1,438 | 14,385 |
+| Return | `return`, `sreturn`, `areturn`, … | 3 | 1,422 | 4,266 |
+| Other | `new`, `newarray`, `athrow`, `checkcast`, … | 20 | 1 | 13 |
+| **Total** |  |  | **1,629,994** | **2,233,633** |
+
+The executed counts are fractional per line (they are means), so the totals are rounded.
+
+### Step 4: add the native calls
+
+Each Java Card API call gets an assumed cost per call, as a low and a high value. The transfer of the APDU itself is not included.
+
+| API call | Cost per call (assumed) |
+| --- | --- |
+| `MessageDigest.doFinal` or `update` (SHA-256, one or two blocks) | 0.3 to 3 ms |
+| `RandomData.nextBytes` or `generateData` | 0.5 to 5 ms |
+| `Cipher.doFinal` (AES-128, one block) | 0.1 to 1 ms |
+| `Cipher.init` | 0.05 to 0.5 ms |
+| `AESKey.setKey` | 0.1 to 1 ms |
+| `Util.arrayCopyNonAtomic`, `arrayFillNonAtomic` | 10 to 60 µs |
+| `Util.arrayCopy` (atomic, NVM write with backup) | 0.5 to 3 ms |
+| `JCSystem.beginTransaction` / `commitTransaction` | 0.1 to 1 ms / 1 to 10 ms |
+| `Util.getShort`, `setShort` | 1 to 5 µs |
+| Any other call (APDU methods, one-shot `open` and `close`, …) | 20 to 100 µs |
+
+A one-shot object’s operation costs as the plain object’s (`MessageDigest.OneShot.doFinal` as `MessageDigest.doFinal`). One V1 ENCAPS makes 18 API calls, for 1.1 to 10.2 ms in all; the SHA-256 and the random m make most of it.
+
+### Step 5: convert to seconds
+
+The units are divided by the card’s speed in units per second, and the native cost is added. The speed range, 0.5 to 2 M units per second, is the design document’s. The native cost goes with the speed: its high value at 0.5 M/s, its middle at 1 M/s, its low value at 2 M/s.
+
+| One V1 ENCAPS | 0.5 M units/s | 1 M units/s | 2 M units/s |
+| --- | --- | --- | --- |
+| Bytecode part | 4.467 s | 2.234 s | 1.117 s |
+| Native calls | 10.2 ms | 5.6 ms | 1.1 ms |
+| **Estimate** | **4.48 s** | **2.24 s** | **1.12 s** |
+
+V1 executes the same bytecodes on every run, so its 20 runs give one figure. V2 varies slightly with its shuffling and random delays; the estimate uses the slowest of its 20 runs (2,370,684 units, 2.38 s at 1 M/s). The other commands are estimated the same way, at 1 M/s with the middle native cost: registration 4.74 s, GET IDENTITY with a new SUCI 2.25 s, GET\_CT, SET\_SUPI and GET RESPONSE about 0.01 s.
+
+### What the report contains
+
+`build/reports/time/time-v1.txt` and `time-v2.txt` give, for the slowest run: the class-file, Java Card and weighted counts (min, mean, max over the 20 runs); the table by bytecode class; the split by component (Keccak, NTT, sampling, …); the 16 most expensive methods with their calls and units per call; the share of method calls; units per Keccak permutation and per NTT; the split by Encaps call site; the native calls; the time table; and the other commands.
+
+### What is measured and what is assumed
+
+- **Measured**: the bytecode counts, executed by the real card code in jCardSim and mapped onto the real CAP. They do not depend on any assumption, nor do the ratios between versions counted without weights.
+- **Assumed**: the nine class weights, the speed and the native call costs.
+- **Not included**: the APDU transfer (GET\_CT returns 1,088 B: about 0.1 s at 115 kbit/s), card-specific VM overheads such as firewall checks beyond the invoke weight, transient-versus-persistent array differences, and garbage collection.
+
+Phase 0 replaces the assumptions with figures timed on the target card: a calibration loop per bytecode class gives the weights and the speed, and timed SHA-256, AES and RNG calls give the native costs. Rerunning `cap-time.py` with them needs no new profile, because the counts stay the same. Until then, read the result as a range (1.1 to 4.5 s for V1, 1.2 to 4.7 s for V2), not as one figure.
 
 ## Where the time goes, phase by phase
 
