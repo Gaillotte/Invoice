@@ -10,7 +10,7 @@ This document proposes a **post-quantum SUCI (PQ-SUCI)** that replaces the ECIES
 
 The library already fits this use well: it encapsulates to one fixed peer key, and in a SUCI scheme the peer is always the same home network public key.
 
-**Status, 19 December 2026: implemented in V1 and V2.** Profile PQ-A, the commands below and the host SIDF are in the repository and pass 96 tests in each build. The KPIs are now measured (see *Measured KPIs*). Where the build differs from the first proposal, the section says so: 255-byte chunks with GET RESPONSE, no extended length; the SIDF in `src/host` instead of `src/oracle`; the KDF checked against BouncyCastle instead of the TS 33.501 Annex C.4 data.
+**Status, 19 December 2026: implemented in V1 and V2.** Profile PQ-A, the commands below and the host SIDF are in the repository and pass 103 tests in each build (96 when first implemented). The KPIs are now measured (see *Measured KPIs*). Where the build differs from the first proposal, the section says so: 255-byte chunks with GET RESPONSE, no extended length; the SIDF in `src/host` instead of `src/oracle`; the KDF checked against BouncyCastle instead of the TS 33.501 Annex C.4 data.
 
 **In scope**
 
@@ -302,6 +302,8 @@ Measured on the built applet with the same tools as before: `RamUsageTest` in jC
 The SUCI adds only 2,533 units (V1) and 2,873 units (V2) of bytecode to the Encaps it contains. The rest of the added work is native: SHA-256 over 2 × 1,124 B (about 36 compression blocks) for the KDF, one AES block and an HMAC over 5 bytes (4 more SHA-256 blocks). The time model counts each native call at a fixed cost, so it underestimates the two long hashes; at 10 to 50 µs per block on a card’s SHA-256 engine they add about 0.4 to 2 ms, still far below the Encaps time.
 
 The RAM stays well inside the “current RAM + 10 %” budget used for the earlier optimisations, and V1 stays under its 4 KB target (4,010 B). The stack grows by about 52 B because the SUCI builder adds two call levels above Encaps. The code is inside the estimate. The card time is dominated by Encaps, which is why precomputation matters: with PREPARE\_SUCI sent while the ME is idle, the ME only waits for five APDU exchanges.
+
+**After the code cleanup.** The table records PQ-SUCI as first measured. A later cleanup moved V2’s debug code (derandomised m, K export) into a V1-only class left out of the V2 CAP, and removed dead helpers. The loaded code is now **14,262 B for V1 and 16,895 B for V2**, and V2’s slowest ENCAPS takes 2,383,297 units (GET IDENTITY with computation about 2,386,832), so V2 costs 6.1 % more than V1. RAM, stack, NVM and the V1 units are unchanged.
 
 ## Standards alignment and open points
 

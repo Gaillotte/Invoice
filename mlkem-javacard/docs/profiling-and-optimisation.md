@@ -187,6 +187,23 @@ After the shared changes V2 still cost 23 % more than V1. Three V2-only changes 
 
 All figures are reproduced by `gradle time cap stack` and the RAM test; the reports are in `build/reports/time/`, `build/reports/ram/` and `build/cap/`.
 
+### Figures since this report
+
+The tables above record the optimisation as it was measured. Two later changes moved the size and RAM figures, but not the Encaps work in V1:
+
+- **PQ-SUCI** added an emulated GET IDENTITY command that conceals the SUPI with ML-KEM-768 (see the PQ-SUCI design document).
+- **Cleanup**: V2’s debug code (derandomised m, K export) moved to a V1-only class left out of the V2 CAP, and dead helpers were removed.
+
+| Measured now | V1 | V2 |
+| --- | --- | --- |
+| Loaded code | 14,262 B | 16,895 B (+2,633 B, +18 %) |
+| Transient RAM | 4,010 B | 4,174 B |
+| Stack, worst case (GET IDENTITY path) | 388 B in 10 frames, about 448 B with VM overhead | 398 B in 10 frames, about 458 B |
+| Encaps, weighted units | 2,246,301 (unchanged) | 2,383,297 at most |
+| Java Card bytecodes per Encaps | 1,635,807 | 1,768,012 at most |
+| Encaps at 0.5–2 M units/s | 1.1–4.5 s | 1.2–4.8 s (+6.1 %) |
+| GET IDENTITY, weighted units | 2,248,834 | about 2,386,832 at most |
+
 ## Limits and next steps
 
 The bytecode counts are exact for jCardSim; the seconds are not measured. Three things must be measured on the target card before the times can be quoted:

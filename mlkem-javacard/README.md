@@ -108,7 +108,7 @@ Encaps applet alone was 12,720 B and 15,106 B. Before the performance work (see 
 time) the loaded code was 6,805 B (V1) and 8,376 B (V2); the unrolled Keccak round
 accounts for most of that growth.
 
-The `.cap` files themselves are larger (about 64 KB for V1, 75 KB for V2) because they
+The `.cap` files themselves are larger (about 64 KB for V1, 74 KB for V2) because they
 also carry the class files and the Descriptor component, which GlobalPlatformPro does
 not send to the card. On top of the code, an installed instance holds about 5.8 KB of
 persistent data (ek, Â, H(ek)) and the 12 B SUPI record; V2 adds 48 B of matrix checksums
