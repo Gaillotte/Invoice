@@ -50,6 +50,40 @@ public final class Prof {
         }
     }
 
+    /** Fall-through counts of conditional jumps (coverage mode). */
+    public static final long[] fall = new long[1 << 14];
+
+    public static void f(int id) {
+        if (on) {
+            fall[id]++;
+        }
+    }
+
+    /**
+     * Coverage mode: one row per instruction of the card classes, executed or not, with its
+     * total count over all contexts and, for a conditional jump, its fall-through count.
+     */
+    static synchronized void writeCoverage(String path) {
+        StringBuilder b = new StringBuilder("method\tline\topcode\ttarget\tcount\tfall\n");
+        for (int i = 0; i < sites.size(); i++) {
+            Site s = sites.get(i);
+            long n = 0;
+            for (int x = 0; x < CTX; x++) {
+                n += count[i * CTX + x];
+            }
+            boolean cond = (s.opcode() >= 153 && s.opcode() <= 166) || s.opcode() == 198 || s.opcode() == 199;
+            b.append(s.method()).append('\t').append(s.line()).append('\t').append(s.opcode()).append('\t')
+                    .append(s.target()).append('\t').append(n).append('\t').append(cond ? fall[i] : -1).append('\n');
+        }
+        try {
+            java.nio.file.Path p = java.nio.file.Path.of(path);
+            java.nio.file.Files.createDirectories(p.getParent());
+            java.nio.file.Files.writeString(p, b);
+        } catch (java.io.IOException e) {
+            e.printStackTrace();
+        }
+    }
+
     public static void a(int id) {
         if (on) {
             api[id]++;

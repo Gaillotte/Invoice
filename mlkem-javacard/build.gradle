@@ -5,6 +5,7 @@
 
 plugins {
     id 'java'
+    id 'jacoco'
 }
 
 repositories {
@@ -103,6 +104,61 @@ def versionTest(String name, SourceSet build, Closure extra = null) {
 versionTest('testV1', sourceSets.v1)
 versionTest('testV2', sourceSets.v2)
 
+// ---------------------------------------------------------------- coverage
+// gradle coverage -> build/reports/coverage/: JaCoCo HTML and XML per build for the card
+// code (V1: src/main + src/v1, V2: src/main + src/v2), one for the host code (src/host,
+// exercised by both suites), and coverage-summary.txt from scripts/coverage-summary.py,
+// which merges V1 and V2 line by line over the shared sources.
+// JaCoCo measures Java bytecode in jCardSim, not the Java Card bytecode on a card: the
+// lines and branches are the same, the instructions are not.
+jacoco { toolVersion = '0.8.12' }
+tasks.withType(Test).configureEach {
+    // the profiling agent counts bytecodes: JaCoCo's probes would change the counts
+    jacoco.enabled = !name.startsWith('profile')
+}
+['V1', 'V2'].each { V ->
+    def v = V.toLowerCase()
+    tasks.register("coverage${V}", JacocoReport) {
+        description = "Code coverage of the ${V} card code by the ${V} test suite"
+        group = 'verification'
+        dependsOn "test${V}"
+        executionData = files(layout.buildDirectory.file("jacoco/test${V}.exec"))
+        sourceDirectories.from files('src/main/java', "src/${v}/java")
+        // the V1 Sec stand-in is not in the CAP (see checkV1Clean)
+        classDirectories.from(sourceSets[v].output.classesDirs.collect {
+            fileTree(it) { if (V == 'V1') exclude 'org/pqc/mlkem/Sec.class' }
+        })
+        reports {
+            xml.required = true
+            xml.outputLocation = layout.buildDirectory.file("reports/coverage/card-${v}.xml")
+            html.outputLocation = layout.buildDirectory.dir("reports/coverage/card-${v}")
+            csv.required = false
+        }
+    }
+}
+tasks.register('coverageHost', JacocoReport) {
+    description = 'Code coverage of the host code (src/host) by both test suites'
+    group = 'verification'
+    dependsOn 'testV1', 'testV2'
+    executionData = files(layout.buildDirectory.file('jacoco/testV1.exec'),
+            layout.buildDirectory.file('jacoco/testV2.exec'))
+    sourceDirectories.from files('src/host/java', 'src/oracle/java')
+    classDirectories.from sourceSets.host.output.classesDirs
+    reports {
+        xml.required = true
+        xml.outputLocation = layout.buildDirectory.file('reports/coverage/host.xml')
+        html.outputLocation = layout.buildDirectory.dir('reports/coverage/host')
+        csv.required = false
+    }
+}
+tasks.register('coverage', Exec) {
+    description = 'Coverage of card and host code, V1 and V2 merged: build/reports/coverage/'
+    group = 'verification'
+    dependsOn 'coverageV1', 'coverageV2', 'coverageHost', 'profileCoverageV1', 'profileCoverageV2'
+    def dir = layout.buildDirectory.dir('reports/coverage').get().asFile
+    commandLine 'python3', "${rootDir}/scripts/coverage-summary.py", dir.absolutePath, rootDir.absolutePath
+}
+
 // ---------------------------------------------------------------- Encaps time
 // gradle time -> build/reports/time/time-v1.txt and time-v2.txt
 // profileV1/V2 run EncapsTimeTest under a Java agent that counts every bytecode the
@@ -140,6 +196,24 @@ tasks.register('profAgentJar', Jar) {
                     tsv.get().asFile.absolutePath,
                     layout.buildDirectory.file("reports/time/time-${v}.txt").get().asFile.absolutePath
         }
+    }
+}
+// exact line, instruction and branch coverage: the whole suite under the counting agent
+['v1', 'v2'].each { v ->
+    def V = v.toUpperCase()
+    def tsv = layout.buildDirectory.file("reports/coverage/exec-${v}.tsv")
+    versionTest("profileCoverage${V}", sourceSets[v]) {
+        description = "Runs the ${V} suite under the counting agent: every card instruction executed"
+        group = 'verification'
+        dependsOn 'profAgentJar'
+        inputs.files tasks.profAgentJar.outputs.files
+        // EncapsTimeTest resets and pauses the counters; it is a measurement, not a test
+        filter { excludeTestsMatching '*EncapsTimeTest' }
+        jvmArgumentProviders.add({ ["-javaagent:${tasks.profAgentJar.archiveFile.get().asFile}".toString()] } as CommandLineArgumentProvider)
+        systemProperty 'prof.coverage', tsv.get().asFile.absolutePath
+        reports.html.required = false
+        reports.junitXml.outputLocation = layout.buildDirectory.dir("test-results/profileCoverage${V}")
+        outputs.file tsv
     }
 }
 tasks.register('time') {

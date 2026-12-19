@@ -37,6 +37,7 @@ gradle cap                # build/cap/mlkem-v1.cap and mlkem-v2.cap, verified of
 gradle stack              # worst-case Java Card stack of both CAPs (build/reports/ram/)
 gradle time               # Encaps time estimate from executed bytecodes (build/reports/time/)
 gradle assemble           # the CAP files, build/libs/mlkem-host.jar and the class jars
+gradle coverage           # code coverage of both builds (build/reports/coverage/)
 ```
 
 Test reports: `build/reports/tests/testV1/` and `build/reports/tests/testV2/`.
@@ -50,12 +51,21 @@ Test reports: `build/reports/tests/testV1/` and `build/reports/tests/testV2/`.
 | `CountermeasureTest` | Faults on Â, t̂ and the checksums: V2 throws 6FA0 and keeps the output gate closed; V1 silently gives a wrong ciphertext; randomisation never changes the result; control-flow counter value |
 | `HostFlowTest` | The host tool's flow (`perso`, then `check`: Encaps on the card, Decaps on the host, AES channel) over the simulator; wrong peer key detected; V2 perso with a wrong issuer key refused (6982) |
 | `RamUsageTest` | Transient RAM and NVM allocated at install, read from jCardSim and named per field; no allocation during three full sessions; RAM within the V1 (4 KB) or V2 (4.5 KB) target. Writes `build/reports/ram/ram-v*.txt` |
+| `SuciTest` | PQ-SUCI: X9.63 KDF against BouncyCastle, SUPI encoding, V1 known answer on ACVP vectors, 20 SUCIs deconcealed by the host SIDF, tampering, single use, 61xx chaining, PREPARE_SUCI across reselect, ENCAPS invalidates a prepared SUCI, command errors, V2 issuer MAC, LOCK, corrupted SUPI and error drop |
+| `ApduErrorTest` | Every command's wrong P1-P2, wrong length and wrong state; V1 debug command checks; V2 LOCK and COMMIT_EK lengths; V2 stuck RNG → 6FA0; `Keccak.absorbByte` across the rate. Added from the coverage analysis |
 | `EncapsTimeTest` | Runs only under the profiling agent (`gradle time`): counts the bytecodes of registration, 20 ENCAPS commands and GET_CT, and checks that each instrumented Encaps still decapsulates on the host. Skipped in `testV1`/`testV2` |
 
 `AppletTest` also installs V2 with the issuer key wrapped in a `C9` TLV, as some cards
 pass the GlobalPlatform install parameters.
 
-Current result: **testV1 67 tests, 0 failed (10 V2-only skipped, plus EncapsTimeTest); testV2 67 tests, 0 failed (1 V1-only skipped, plus EncapsTimeTest).**
+Current result: **testV1 103 tests, 0 failed (28 V2-only skipped, plus EncapsTimeTest); testV2 103 tests, 0 failed (3 V1-only skipped, plus EncapsTimeTest).**
+
+Code coverage (`gradle coverage`, details in `docs/test-and-coverage.pdf`): the tests execute
+1,620 of the 1,644 card source lines, V1 and V2 merged (98.5 %), and 89 % of branch outcomes in each
+build. Lines are counted exactly by the profiling agent in coverage mode: JaCoCo, also run, marks
+lines that end in a throw as missed. The 24 lines not run cannot be reached by a command (private
+constructors, code after a throw, V2 fault-only second checks, a catch-all handler, two dead methods).
+Outputs: `build/reports/coverage/coverage-summary.txt`, `coverage-card.csv` and JaCoCo HTML.
 
 BouncyCastle is the reference oracle. jCardSim bundles an old BC, so the oracle runs
 in its own class loader (`src/oracle`).
@@ -305,7 +315,7 @@ V2 install parameters: the application data must be the 32-byte issuer HMAC key.
 ## Documents
 
 Design document, countermeasure catalogue, both slide decks, the PQ-SUCI design, the
-code-structure guide and the build-from-scratch guide: see [`docs/`](docs/README.md).
+code-structure guide, the build-from-scratch guide and the test and coverage report: see [`docs/`](docs/README.md).
 
 ## Limitations (read before any evaluation)
 

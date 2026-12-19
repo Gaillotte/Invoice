@@ -31,7 +31,18 @@ public final class Agent {
 
     private Agent() { }
 
+    /**
+     * Coverage mode (system property prof.coverage = output file): counting runs from the
+     * start, each conditional jump also counts its fall-through, and the counts of every
+     * instruction are written at JVM exit (gradle coverage).
+     */
+    static final String COVERAGE = System.getProperty("prof.coverage");
+
     public static void premain(String args, Instrumentation inst) {
+        if (COVERAGE != null) {
+            Prof.on = true;
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> Prof.writeCoverage(COVERAGE)));
+        }
         inst.addTransformer(new ClassFileTransformer() {
             @Override
             public byte[] transform(ClassLoader l, String name, Class<?> c, ProtectionDomain d, byte[] b) {
@@ -86,8 +97,11 @@ public final class Agent {
             super.visitLineNumber(l, start);
         }
 
+        private int lastSite;
+
         private void tick(int opcode) {
-            super.visitLdcInsn(Prof.site(method, line, opcode, target));
+            lastSite = Prof.site(method, line, opcode, target);
+            super.visitLdcInsn(lastSite);
             target = "";
             if (phase) {
                 super.visitLdcInsn(Prof.ctx(method.substring(0, method.indexOf('(')), line));
@@ -102,7 +116,17 @@ public final class Agent {
         @Override public void visitVarInsn(int op, int v) { tick(op); super.visitVarInsn(op, v); }
         @Override public void visitTypeInsn(int op, String t) { tick(op); super.visitTypeInsn(op, t); }
         @Override public void visitFieldInsn(int op, String o, String n, String d) { tick(op); super.visitFieldInsn(op, o, n, d); }
-        @Override public void visitJumpInsn(int op, Label l) { tick(op); super.visitJumpInsn(op, l); }
+        @Override
+        public void visitJumpInsn(int op, Label l) {
+            tick(op);
+            int site = lastSite;
+            super.visitJumpInsn(op, l);
+            if (COVERAGE != null && op != Opcodes.GOTO && op != Opcodes.JSR) {
+                // runs only when the condition falls through: taken = count - fall-through
+                super.visitLdcInsn(site);
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, "org/pqc/prof/Prof", "f", "(I)V", false);
+            }
+        }
         @Override public void visitLdcInsn(Object v) { tick(Opcodes.LDC); super.visitLdcInsn(v); }
         @Override public void visitIincInsn(int v, int inc) { tick(Opcodes.IINC); super.visitIincInsn(v, inc); }
         @Override public void visitTableSwitchInsn(int lo, int hi, Label d, Label... ls) { tick(Opcodes.TABLESWITCH); super.visitTableSwitchInsn(lo, hi, d, ls); }
