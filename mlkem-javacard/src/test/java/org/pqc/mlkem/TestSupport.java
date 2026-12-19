@@ -7,12 +7,10 @@ import java.lang.reflect.Method;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
-import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 
-import javacard.security.RandomData;
 
 /** Shared helpers: hex, the build under test, the BouncyCastle oracle, ACVP vectors. */
 final class TestSupport {
@@ -44,23 +42,6 @@ final class TestSupport {
         return version() == 2;
     }
 
-    /** RandomData backed by the JDK SecureRandom, for library tests outside the simulator. */
-    static RandomData jdkRandom() {
-        SecureRandom sr = new SecureRandom();
-        return new RandomData() {
-            @Override
-            public void generateData(byte[] buf, short off, short len) {
-                byte[] t = new byte[len];
-                sr.nextBytes(t);
-                System.arraycopy(t, 0, buf, off, len);
-            }
-
-            @Override
-            public void setSeed(byte[] buf, short off, short len) {
-            }
-        };
-    }
-
     /** A library instance on plain arrays, as an applet would allocate them. */
     static final class Lib {
         final byte[] ek = new byte[MLKEM768.EK_LEN];
@@ -74,7 +55,7 @@ final class TestSupport {
             kem = new MLKEM768(ek, hek, ahat, chk,
                     new byte[MLKEM768.CT_LEN], new byte[MLKEM768.RHAT_LEN], new byte[MLKEM768.BLK_LEN],
                     new byte[MLKEM768.G_LEN], new byte[MLKEM768.RND_LEN],
-                    new short[Poly.N], new short[Poly.N], new short[Keccak.STATE_LEN], state, jdkRandom());
+                    new short[Poly.N], new short[Poly.N], new short[Keccak.STATE_LEN], state);
         }
 
         boolean register(byte[] key) {

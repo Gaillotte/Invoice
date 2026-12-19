@@ -35,6 +35,10 @@ sourceSets {
     host {
         java { srcDirs = ['src/host/java', 'src/oracle/java'] }
     }
+    // Java Card 3.0.5 one-shot crypto classes for jCardSim 2.2.2 (2.2.2 API), see simJar
+    simext {
+        java { srcDirs = ['src/simext/java'] }
+    }
     // Bytecode-counting Java agent for the Encaps time estimate (gradle time)
     prof {
         java { srcDirs = ['src/prof/java'] }
@@ -55,12 +59,16 @@ configurations {
 }
 
 dependencies {
-    // jCardSim provides the Java Card API (javacard.framework, javacard.security) and the simulator
-    javacardApi 'com.licel:jcardsim:2.2.2'
+    // card code compiles against the Java Card 3.0.5 API of the SDK (the CAP target), which
+    // has the one-shot crypto classes; the tests run it on jCardSim (see simJar)
+    javacardApi files({ new File(sdkRoot, 'lib/api_classic-3.0.5.jar') }) { builtBy 'fetchJcSdk' }
     bouncy 'org.bouncycastle:bcprov-jdk18on:1.87'
     profImplementation 'org.ow2.asm:asm:9.8'
+    simextImplementation 'com.licel:jcardsim:2.2.2'
 
-    testImplementation 'com.licel:jcardsim:2.2.2'
+    testImplementation files({ tasks.named('simJar').get().archiveFile }) { builtBy 'simJar' }
+    // NvmWriteTest rewrites the card bytecode to watch every store
+    testImplementation 'org.ow2.asm:asm:9.8'
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
@@ -78,6 +86,20 @@ tasks.named('compileOracleJava') { options.release = 17 }
 tasks.named('compileTestJava') { options.release = 17 }
 tasks.named('compileHostJava') { options.release = 17 }
 tasks.named('compileProfJava') { options.release = 17 }
+tasks.named('compileSimextJava') { options.release = 8; options.compilerArgs += ['-Xlint:-options'] }
+
+// build/libs/jcardsim-2.2.2-oneshot.jar: jCardSim 2.2.2 plus MessageDigest.OneShot,
+// Cipher.OneShot and RandomData.OneShot (src/simext). jCardSim 2.2.2 implements the
+// Java Card 2.2.2 API, without the 3.0.5 one-shot classes, and its jar is signed, so no
+// class can join its packages from elsewhere: this copy drops the signature.
+tasks.register('simJar', Jar) {
+    archiveBaseName = 'jcardsim-2.2.2-oneshot'
+    from sourceSets.simext.output
+    from({ configurations.simextRuntimeClasspath.filter { it.name.startsWith('jcardsim') }.collect { zipTree(it) } }) {
+        exclude 'META-INF/MANIFEST.MF', 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA'
+    }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE   // the src/simext classes win
+}
 
 def versionTest(String name, SourceSet build, Closure extra = null) {
     tasks.register(name, Test) {
@@ -115,6 +137,8 @@ jacoco { toolVersion = '0.8.12' }
 tasks.withType(Test).configureEach {
     // the profiling agent counts bytecodes: JaCoCo's probes would change the counts
     jacoco.enabled = !name.startsWith('profile')
+    // NvmWriteTest loads a rewritten copy of the card classes: not the classes measured
+    jacoco.excludeClassLoaders = ['org.pqc.nvm.*']
 }
 ['V1', 'V2'].each { V ->
     def v = V.toLowerCase()
@@ -207,8 +231,9 @@ tasks.register('profAgentJar', Jar) {
         group = 'verification'
         dependsOn 'profAgentJar'
         inputs.files tasks.profAgentJar.outputs.files
-        // EncapsTimeTest resets and pauses the counters; it is a measurement, not a test
-        filter { excludeTestsMatching '*EncapsTimeTest' }
+        // EncapsTimeTest resets and pauses the counters; it is a measurement, not a test.
+        // NvmWriteTest runs a rewritten copy of the card classes, which must not be counted.
+        filter { excludeTestsMatching '*EncapsTimeTest'; excludeTestsMatching '*NvmWriteTest' }
         jvmArgumentProviders.add({ ["-javaagent:${tasks.profAgentJar.archiveFile.get().asFile}".toString()] } as CommandLineArgumentProvider)
         systemProperty 'prof.coverage', tsv.get().asFile.absolutePath
         reports.html.required = false
@@ -252,7 +277,7 @@ tasks.named('jar') { enabled = false }   // main is empty: only jarV1 and jarV2 
 // ---------------------------------------------------------------- CAP files
 // gradle cap        -> build/cap/mlkem-v1.cap and build/cap/mlkem-v2.cap, verified off card
 // The Oracle Java Card SDK comes from -PjcHome=<kit dir>, else $JC_HOME, else it is
-// fetched once: the four jars it needs, at a pinned commit of
+// fetched once: the five jars it needs, at a pinned commit of
 // github.com/martinpaljak/oracle_javacard_sdks, each checked against a pinned SHA-256.
 
 ext {
@@ -267,13 +292,14 @@ ext {
 ext.sdkRoot = file(findProperty('jcHome') ?: System.getenv('JC_HOME') ?: "$rootDir/.jcsdk/${jcKit}")
 ext.fetchedSdk = !(findProperty('jcHome') ?: System.getenv('JC_HOME'))
 
-// The four SDK jars the build uses, pinned by SHA-256. They are downloaded one by one
+// The five SDK jars the build uses, pinned by SHA-256. They are downloaded one by one
 // over HTTPS (no git, no external process) and checked before use.
 ext.jcSdkJars = [
     'tools.jar'            : 'c627ebf2f12a89cad95124b66d001de736cdaaac795a92aa1599e1ea99522eba',
     'json.jar'             : 'e242b18d363cf1538ef409e1fe73d77b61fd19513980bf0820293d1f61a8d20c',
     'jctasks_tools.jar'    : 'a9b841800df218492bcad5bbc5804786b9c239e1d2689a6a4bd6f042a2b1b235',
     'commons-cli-1.9.0.jar': 'd3f8d4fc91cf87fb528db556fd198ddda347d8161bbf0dd0f03198dcf97b9ed5',
+    'api_classic-3.0.5.jar': 'b1981a2e97b77995cc79f67f04a12f5da3672a57715d5adf8eca27264b6119bd',
 ]
 ext.jcSdkRaw = "https://raw.githubusercontent.com/martinpaljak/oracle_javacard_sdks/${jcSdkCommit}/${jcKit}/lib/"
 

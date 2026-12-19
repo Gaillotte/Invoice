@@ -100,19 +100,14 @@ class ApduErrorTest {
     void v2StuckRandomGeneratorIsDetected() throws Exception {
         assumeTrue(TestSupport.hardened());
         CardSim card = registered();
-        java.lang.reflect.Field f = MLKEMApplet.class.getDeclaredField("rng");
-        f.setAccessible(true);
-        f.set(card.applet(), new javacard.security.RandomData() {
-            @Override
-            public void generateData(byte[] buf, short off, short len) {
-                java.util.Arrays.fill(buf, off, off + len, (byte) 0x55);
-            }
-
-            @Override
-            public void setSeed(byte[] buf, short off, short len) {
-            }
-        });
-        assertEquals(Sec.SW_ATTACK & 0xFFFF, card.send(MLKEMApplet.INS_ENCAPS, 0, 0, null, -1).sw());
+        // the one-shot generator (src/simext) returns a constant
+        org.pqc.sim.OneShots.random = (buf, off, len) -> java.util.Arrays.fill(buf, off, off + len, (byte) 0x55);
+        try {
+            assertEquals(Sec.SW_ATTACK & 0xFFFF, card.send(MLKEMApplet.INS_ENCAPS, 0, 0, null, -1).sw());
+        } finally {
+            org.pqc.sim.OneShots.random = null;
+        }
+        assertEquals(0, org.pqc.sim.OneShots.openNow(), "a one-shot object left open after the attack");
         assertEquals(STATE, card.send(MLKEMApplet.INS_GET_CT, 0, 0, null, 16).sw());
         assertEquals(1, card.info()[2]);
     }

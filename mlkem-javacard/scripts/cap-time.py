@@ -219,6 +219,7 @@ NATIVE_US = {
     'Util.arrayCopyNonAtomic': (10, 60),
     'Util.arrayCopy': (500, 3000),          # atomic copy: NVM write with backup
     'RandomData.generateData': (500, 5000),
+    'RandomData.nextBytes': (500, 5000),
     'MessageDigest.doFinal': (300, 3000),   # SHA-256, one or two blocks
     'MessageDigest.update': (300, 3000),
     'AESKey.setKey': (100, 1000),
@@ -228,6 +229,12 @@ NATIVE_US = {
     'JCSystem.commitTransaction': (1000, 10000),
 }
 NATIVE_DEFAULT = (20, 100)
+
+
+def native_us(a):
+    """Cost of an API call; a one-shot object's operation costs as the plain object's
+    (MessageDigest$OneShot.doFinal as MessageDigest.doFinal); open and close, the default."""
+    return NATIVE_US.get(a.replace('$OneShot', ''), NATIVE_DEFAULT)
 
 SPEEDS = [0.5e6, 1e6, 2e6]   # simple bytecodes per second, the design doc's range
 
@@ -337,8 +344,8 @@ def main():
         for k, ex in executed.items():
             if ex[ci] and k in jc:
                 meth_units[k[0]] += ex[ci] / static[k] * sum(n * WEIGHT[c] for c, n in jc[k].items())
-        nat_lo = sum(api[a][ci] * NATIVE_US.get(a, NATIVE_DEFAULT)[0] for a in api) / 1e6
-        nat_hi = sum(api[a][ci] * NATIVE_US.get(a, NATIVE_DEFAULT)[1] for a in api) / 1e6
+        nat_lo = sum(api[a][ci] * native_us(a)[0] for a in api) / 1e6
+        nat_hi = sum(api[a][ci] * native_us(a)[1] for a in api) / 1e6
         per_col.append(dict(units=units, cls=cls_count, grp=grp_units, meth=meth_units,
                             jc=sum(cls_count.values()), nat=(nat_lo, nat_hi)))
 
@@ -417,7 +424,7 @@ def main():
     for a in sorted(api):
         n = api[a][mean_col]
         if n:
-            lo, hi = NATIVE_US.get(a, NATIVE_DEFAULT)
+            lo, hi = native_us(a)
             w('  %-28s %6d calls  %6.1f to %6.1f ms' % (a, n, n * lo / 1e3, n * hi / 1e3))
     w('  %-28s %19s %6.1f to %6.1f ms' % ('total', '', 1e3 * c['nat'][0], 1e3 * c['nat'][1]))
     w('')

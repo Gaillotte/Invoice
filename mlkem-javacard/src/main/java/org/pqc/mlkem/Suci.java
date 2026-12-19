@@ -6,7 +6,6 @@ import javacard.framework.ISOException;
 import javacard.framework.JCSystem;
 import javacard.framework.Util;
 import javacard.security.AESKey;
-import javacard.security.MessageDigest;
 import javacardx.crypto.Cipher;
 
 /**
@@ -22,6 +21,10 @@ import javacardx.crypto.Cipher;
  * SUCI (1,109 B)    = 01 || MCC/MNC (3) || routing indicator (2) || scheme id || HN key id
  *                     || c (1,088) || encMSIN (5) || tag (8)
  * </pre>
+ *
+ * <p>Every SHA-256 and AES operation runs on a one-shot object (Java Card 3.0.5
+ * {@code OneShot}), opened and closed around it: building and sending a SUCI writes no NVM.
+ * The KDF and HMAC inputs are laid out contiguously in the library's free workspace.
  *
  * <p>The SUCI is built once, kept in RAM (c in the library's ciphertext buffer, the
  * 21 other bytes in {@code io}) and released once, by GET IDENTITY then GET RESPONSE.
@@ -70,16 +73,18 @@ public final class Suci {
     static final short ST_LEN = (short) 2;
     /** Largest response segment on a short APDU. */
     static final short CHUNK_MAX = (short) 255;
-    /** scratch layout: [0..63] HMAC key block, [64..95] tag, [96..127] second tag (V2). */
+    /** scratch layout: [64..95] tag, [96..127] second tag (V2). */
     static final short SCRATCH_LEN = (short) 128;
     private static final short X_TAG = (short) 64;
     private static final short X_TAG2 = (short) 96;
     /** Length of the SUCI header that comes from the SUPI record: MCC/MNC and routing indicator. */
     private static final short PLMN_RI_LEN = (short) 5;
+    /** KDF input in the library workspace: K (32) || counter (4) || c (1,088). */
+    private static final short W_CTR = MLKEM768.K_LEN;
+    private static final short W_CT = (short) (W_CTR + CTR_LEN);
+    static final short KDF_IN_LEN = (short) (W_CT + MLKEM768.CT_LEN);   // 1,124
 
     private final MLKEM768 kem;
-    private final MessageDigest sha256;
-    private final Cipher aes;
     private final AESKey key;
     private final byte[] scratch;
 
@@ -91,10 +96,8 @@ public final class Suci {
     private final short[] st;
     private short supiSet;              // persistent: TRUE_H once a SUPI is stored
 
-    Suci(MLKEM768 kem, MessageDigest sha256, Cipher aes, AESKey key, byte[] scratch) {
+    Suci(MLKEM768 kem, AESKey key, byte[] scratch) {
         this.kem = kem;
-        this.sha256 = sha256;
-        this.aes = aes;
         this.key = key;
         this.scratch = scratch;
         supi = new byte[SUPI_LEN];
@@ -160,9 +163,17 @@ public final class Suci {
         }
         byte[] ct = kem.ciphertext();
 
-        // KDF, ANSI X9.63 with SHA-256, SharedInfo = c
-        kdfBlock(mk, ct, (byte) 1, K_AES);
-        kdfBlock(mk, ct, (byte) 2, K_MAC);
+        // KDF, ANSI X9.63 with SHA-256, SharedInfo = c: K || counter || c in the workspace,
+        // one contiguous input per one-shot hash
+        byte[] w = kem.workspace();
+        Util.arrayCopyNonAtomic(mk, MLKEM768.M_LEN, w, (short) 0, MLKEM768.K_LEN);
+        Util.arrayFillNonAtomic(w, W_CTR, CTR_LEN, (byte) 0);
+        Util.arrayCopyNonAtomic(ct, (short) 0, w, W_CT, MLKEM768.CT_LEN);
+        w[(short) (W_CT - 1)] = 1;
+        Hmac.sha256(w, (short) 0, KDF_IN_LEN, kdf, K_AES);
+        w[(short) (W_CT - 1)] = 2;
+        Hmac.sha256(w, (short) 0, KDF_IN_LEN, kdf, K_MAC);
+        Util.arrayFillNonAtomic(w, (short) 0, KDF_IN_LEN, (byte) 0);
         if (Config.HARDENED) {
             Sec.step(kem.state, (short) 1);
         }
@@ -190,8 +201,13 @@ public final class Suci {
     /** encMSIN = MSIN XOR AES-128(AES key, ICB): AES-128-CTR on 5 bytes, one keystream block. */
     private void encryptMsin() {
         key.setKey(kdf, K_AES);
-        aes.init(key, Cipher.MODE_ENCRYPT);
-        aes.doFinal(kdf, K_ICB, AES_BLOCK, kdf, K_KS);
+        Cipher.OneShot aes = Cipher.OneShot.open(Cipher.CIPHER_AES_CBC, Cipher.PAD_NOPAD);
+        try {
+            aes.init(key, Cipher.MODE_ENCRYPT);       // zero IV: one CBC block = AES(ICB)
+            aes.doFinal(kdf, K_ICB, AES_BLOCK, kdf, K_KS);
+        } finally {
+            aes.close();
+        }
         key.clearKey();
         for (short i = 0; i < MSIN_LEN; i++) {
             io[(short) (HEAD_LEN + i)] = (byte) (supi[(short) (S_MSIN + i)] ^ kdf[(short) (K_KS + i)]);
@@ -209,13 +225,17 @@ public final class Suci {
         }
     }
 
-    /** tag = HMAC-SHA-256(MAC key, encMSIN), truncated to 8 bytes; V2 computes it twice [FI-04]. */
+    /**
+     * tag = HMAC-SHA-256(MAC key, encMSIN), truncated to 8 bytes; V2 computes it twice [FI-04].
+     * The HMAC working space is the library workspace, wiped by Hmac.compute.
+     */
     private void macTag() {
-        Hmac.compute(sha256, kdf, K_MAC, io, HEAD_LEN, MSIN_LEN, scratch, (short) 0, scratch, X_TAG);
+        byte[] w = kem.workspace();
+        Hmac.compute(kdf, K_MAC, io, HEAD_LEN, MSIN_LEN, w, (short) 0, scratch, X_TAG);
         Util.arrayCopyNonAtomic(scratch, X_TAG, io, (short) (HEAD_LEN + MSIN_LEN), TAG_LEN);
         if (Config.HARDENED) {
             Sec.step(kem.state, (short) 1);
-            Hmac.compute(sha256, kdf, K_MAC, io, HEAD_LEN, MSIN_LEN, scratch, (short) 0, scratch, X_TAG2);
+            Hmac.compute(kdf, K_MAC, io, HEAD_LEN, MSIN_LEN, w, (short) 0, scratch, X_TAG2);
             short diff = 0;
             for (short i = 0; i < Hmac.OUT_LEN; i++) {
                 diff |= (short) (scratch[(short) (X_TAG + i)] ^ scratch[(short) (X_TAG2 + i)]);
@@ -223,16 +243,6 @@ public final class Suci {
             Sec.checkEq(diff, (short) 0);
             Sec.step(kem.state, (short) 1);
         }
-    }
-
-    /** kdf[at..+32] = SHA-256(K || 000000ctr || c). */
-    private void kdfBlock(byte[] mk, byte[] ct, byte ctr, short at) {
-        Util.arrayFillNonAtomic(scratch, (short) 0, CTR_LEN, (byte) 0);
-        scratch[(short) (CTR_LEN - 1)] = ctr;
-        sha256.reset();
-        sha256.update(mk, MLKEM768.M_LEN, MLKEM768.K_LEN);
-        sha256.update(scratch, (short) 0, CTR_LEN);
-        sha256.doFinal(ct, (short) 0, MLKEM768.CT_LEN, kdf, at);
     }
 
     // ------------------------------------------------------------ output

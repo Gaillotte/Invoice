@@ -9,7 +9,6 @@ import javacard.framework.Util;
 import javacard.security.AESKey;
 import javacard.security.KeyBuilder;
 import javacard.security.MessageDigest;
-import javacard.security.RandomData;
 import javacardx.crypto.Cipher;
 
 /**
@@ -102,15 +101,14 @@ public final class MLKEMApplet extends Applet {
     private short attackCount;
     private short loaded;               // bytes of ek received in order since the last LOAD_EK at 0
     private final AESKey issuerKey;     // V2: 32-byte HMAC key, kept in a Key object [SE-02]
+    /** V2: digest for the personalisation HMAC checks only; null in V1. The other paths use one-shot objects. */
+    private final MessageDigest sha256;
 
     // transient
     private final byte[] mk;            // m (32 B) and K (32 B)
     private final byte[] scratch;       // KDF and HMAC working space
     private final byte[] flags;         // [0] = an Encaps has completed
     private final AESKey sessionKey;
-    private final Cipher aes;
-    private final MessageDigest sha256;
-    private final RandomData rng;
 
     private MLKEMApplet(byte[] bArray, short bOffset, byte bLength) {
         // fail the install, not a later command, when the card has too little RAM [JC-08]
@@ -142,15 +140,14 @@ public final class MLKEMApplet extends Applet {
         scratch = JCSystem.makeTransientByteArray(SCRATCH_LEN, JCSystem.CLEAR_ON_DESELECT);
         flags = JCSystem.makeTransientByteArray(FLAGS_LEN, JCSystem.CLEAR_ON_DESELECT);
 
-        rng = RandomData.getInstance(RandomData.ALG_SECURE_RANDOM);
-        sha256 = MessageDigest.getInstance(MessageDigest.ALG_SHA_256, false);
-        aes = Cipher.getInstance(Cipher.ALG_AES_BLOCK_128_CBC_NOPAD, false);
+        // no persistent Cipher or RandomData, and in V1 no persistent digest: ENCAPS, ENCRYPT and
+        // the PQ-SUCI commands use one-shot objects (Java Card 3.0.5) and write no NVM [PERF-09]
+        sha256 = Config.HARDENED ? MessageDigest.getInstance(MessageDigest.ALG_SHA_256, false) : null;
         sessionKey = (AESKey) KeyBuilder.buildKey(KeyBuilder.TYPE_AES_TRANSIENT_DESELECT,
                 KeyBuilder.LENGTH_AES_128, false);
 
-        kem = new MLKEM768(ek, hek, ahat, chk, ct, rhat, blk, g, rnd, acc, work, keccak, state,
-                Config.HARDENED ? rng : null);
-        suci = new Suci(kem, sha256, aes, sessionKey, scratch);
+        kem = new MLKEM768(ek, hek, ahat, chk, ct, rhat, blk, g, rnd, acc, work, keccak, state);
+        suci = new Suci(kem, sessionKey, scratch);
 
         if (Config.HARDENED) {
             // install parameters: the 32-byte issuer HMAC key in the application data
@@ -406,7 +403,7 @@ public final class MLKEMApplet extends Applet {
         // session key = first 16 bytes of SHA-256(K || 0x01); K itself is never output
         Util.arrayCopyNonAtomic(mk, MLKEM768.M_LEN, scratch, (short) 0, MLKEM768.K_LEN);
         scratch[MLKEM768.K_LEN] = (byte) 0x01;
-        sha256.doFinal(scratch, (short) 0, (short) (MLKEM768.K_LEN + 1), scratch, SCRATCH_DIGEST);
+        Hmac.sha256(scratch, (short) 0, (short) (MLKEM768.K_LEN + 1), scratch, SCRATCH_DIGEST);
         sessionKey.setKey(scratch, SCRATCH_DIGEST);
         Util.arrayFillNonAtomic(scratch, (short) 0, SCRATCH_LEN, (byte) 0);
         Util.arrayFillNonAtomic(mk, (short) 0, MLKEM768.M_LEN, (byte) 0);          // m
@@ -429,7 +426,7 @@ public final class MLKEMApplet extends Applet {
                 ISOException.throwIt(ISO7816.SW_WRONG_LENGTH);
             }
             Util.arrayFillNonAtomic(mk, (short) 0, MLKEM768.M_LEN, (byte) 0);
-            rng.generateData(mk, (short) 0, MLKEM768.M_LEN);
+            MLKEM768.random(mk, (short) 0, MLKEM768.M_LEN);
             if (Config.HARDENED) {
                 Sec.checkRandom(mk, (short) 0, MLKEM768.M_LEN);
             }
@@ -552,8 +549,14 @@ public final class MLKEMApplet extends Applet {
         if (flags[0] != 1 || !sessionKey.isInitialized()) {
             ISOException.throwIt(ISO7816.SW_CONDITIONS_NOT_SATISFIED);
         }
-        aes.init(sessionKey, Cipher.MODE_ENCRYPT);
-        short out = aes.doFinal(buf, ISO7816.OFFSET_CDATA, len, buf, (short) 0);
+        short out;
+        Cipher.OneShot aes = Cipher.OneShot.open(Cipher.CIPHER_AES_CBC, Cipher.PAD_NOPAD);
+        try {
+            aes.init(sessionKey, Cipher.MODE_ENCRYPT);
+            out = aes.doFinal(buf, ISO7816.OFFSET_CDATA, len, buf, (short) 0);
+        } finally {
+            aes.close();
+        }
         apdu.setOutgoingAndSend((short) 0, out);
     }
 

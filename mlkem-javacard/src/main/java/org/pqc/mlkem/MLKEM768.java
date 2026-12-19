@@ -80,16 +80,15 @@ public final class MLKEM768 {
     /** V2 control-flow counter and output gate; null in V1. Read by the applet and the tests. */
     final short[] state;
     private final Keccak xof;
-    private final RandomData rng;
 
     /**
      * All arrays are allocated by the caller, once, at install time.
-     * {@code chk}, {@code state}, {@code rnd} and {@code rng} may be null in V1.
+     * {@code chk}, {@code state} and {@code rnd} may be null in V1. V2 draws its
+     * countermeasure randomness from a one-shot generator ({@code RandomData.OneShot}).
      */
     public MLKEM768(byte[] ek, byte[] hek, byte[] ahat, short[] chk,
                     byte[] ct, byte[] rhat, byte[] blk, byte[] g, byte[] rnd,
-                    short[] acc, short[] work, short[] keccakState, short[] state,
-                    RandomData rng) {
+                    short[] acc, short[] work, short[] keccakState, short[] state) {
         this.ek = ek;
         this.hek = hek;
         this.ahat = ahat;
@@ -103,7 +102,30 @@ public final class MLKEM768 {
         this.work = work;
         this.state = state;
         this.xof = new Keccak(keccakState);
-        this.rng = rng;
+    }
+
+    /**
+     * buf[off..+len] from the platform RNG, on a one-shot generator opened and closed here,
+     * also when it throws: no generator state is kept in a persistent object [PERF-09].
+     * ALG_SECURE_RANDOM is deprecated in 3.0.5 but present on every card, unlike the
+     * optional ALG_TRNG and ALG_KEYGENERATION that replace it.
+     */
+    @SuppressWarnings("deprecation")
+    public static void random(byte[] buf, short off, short len) {
+        RandomData.OneShot r = RandomData.OneShot.open(RandomData.ALG_SECURE_RANDOM);
+        try {
+            r.nextBytes(buf, off, len);
+        } finally {
+            r.close();
+        }
+    }
+
+    /**
+     * The 1,152-byte r-hat buffer, zero between operations: Encaps and the wipes clear it.
+     * A caller may use it as working space after Encaps and must wipe it after use.
+     */
+    public byte[] workspace() {
+        return rhat;
     }
 
     public byte[] ciphertext() {
@@ -172,7 +194,7 @@ public final class MLKEM768 {
         short oy = 0;
         short ou = 0;
         if (Config.HARDENED) {
-            rng.generateData(rnd, (short) 0, RND_LEN);
+            random(rnd, (short) 0, RND_LEN);
             state[Sec.CF] = 0;
             state[Sec.GATE] = Sec.FALSE_H;
             // a random order 0..5 by multiply and shift: no % on a secret-dependent value [SEC-01, PERF-07]

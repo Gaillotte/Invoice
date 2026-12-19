@@ -130,8 +130,16 @@ public final class Sec {
      */
     public static void verifyHmac(AESKey key, MessageDigest sha256, byte[] scratch,
                                   byte[] data, short dataLen, byte[] tag, short tagOff) {
+        // personalisation only (COMMIT_EK, SET_SUPI): data may be the 1,184-byte ek, too long
+        // to copy behind the pad for a one-shot hash, so this HMAC runs on a persistent digest
         key.getKey(scratch, X_KEY);
-        Hmac.compute(sha256, scratch, X_KEY, data, (short) 0, dataLen, scratch, (short) 0, scratch, X_MAC);
+        Hmac.fill(scratch, X_KEY, scratch, (short) 0, (byte) 0x36);
+        sha256.reset();
+        sha256.update(scratch, (short) 0, Hmac.PAD_LEN);
+        sha256.doFinal(data, (short) 0, dataLen, scratch, X_MAC);
+        Hmac.fill(scratch, X_KEY, scratch, (short) 0, (byte) 0x5C);
+        sha256.update(scratch, (short) 0, Hmac.PAD_LEN);
+        sha256.doFinal(scratch, X_MAC, Hmac.OUT_LEN, scratch, X_MAC);
         short diff = 0;
         for (short i = 0; i < Hmac.OUT_LEN; i++) {
             diff |= (short) (scratch[(short) (X_MAC + i)] ^ tag[(short) (tagOff + i)]);

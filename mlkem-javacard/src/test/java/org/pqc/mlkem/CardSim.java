@@ -31,6 +31,15 @@ final class CardSim {
 
     /** Installs with the given application data, as INSTALL [for install] passes it. */
     CardSim(byte[] appData) {
+        this(MLKEMApplet.class, appData);
+    }
+
+    /** Installs this applet class (NvmWriteTest: the instrumented copy) with the build's install data. */
+    CardSim(Class<? extends javacard.framework.Applet> applet) {
+        this(applet, TestSupport.hardened() ? ISSUER_KEY : new byte[0]);
+    }
+
+    private CardSim(Class<? extends javacard.framework.Applet> applet, byte[] appData) {
         // GlobalPlatform install data: instance AID, privileges, application data
         byte[] p = new byte[1 + AID_BYTES.length + 1 + 1 + 1 + appData.length];
         int o = 0;
@@ -41,7 +50,7 @@ final class CardSim {
         p[o++] = 0;
         p[o++] = (byte) appData.length;
         System.arraycopy(appData, 0, p, o, appData.length);
-        sim.installApplet(aid, MLKEMApplet.class, p, (short) 0, (byte) p.length);
+        sim.installApplet(aid, applet, p, (short) 0, (byte) p.length);
         sim.selectApplet(aid);
     }
 
