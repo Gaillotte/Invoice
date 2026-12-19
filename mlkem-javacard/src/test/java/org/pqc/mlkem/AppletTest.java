@@ -3,6 +3,7 @@ package org.pqc.mlkem;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -76,11 +77,51 @@ class AppletTest {
         assertEquals(0x6700, card.send(MLKEMApplet.INS_GET_CT, 0x04, 0x40, null, 16).sw());
         // ENCRYPT needs whole blocks
         assertEquals(0x6700, card.send(MLKEMApplet.INS_ENCRYPT, 0, 0, new byte[15], 0).sw());
-        // V2 wipes the session after any error [FI-12]; V1 keeps it
-        assertEquals(TestSupport.hardened() ? 0x6985 : 0x9000,
-                card.send(MLKEMApplet.INS_GET_CT, 0, 0, null, 0).sw());
+        // both builds wipe the session after any error [ROB-05, FI-12]
+        assertEquals(0x6985, card.send(MLKEMApplet.INS_GET_CT, 0, 0, null, 0).sw());
         assertEquals(0x6E00, card.raw(new byte[] { 0x00, 0x20, 0, 0 }).sw());
         assertEquals(0x6D00, card.send(0x7E, 0, 0, null, -1).sw());
+    }
+
+    /** LOAD_EK parts arrive in order after a part at offset 0; COMMIT_EK needs the whole key [ROB-04]. */
+    @Test
+    void keyPartsMustArriveInOrder() {
+        byte[] ek = TestSupport.hex(TestSupport.oracleKeyPair()[0]);
+        byte[] mac = TestSupport.hardened() ? CardSim.hmac(CardSim.ISSUER_KEY, ek) : null;
+        CardSim card = new CardSim();
+        // a part that does not follow the last one
+        assertEquals(0x6985, card.send(MLKEMApplet.INS_LOAD_EK, 0, 200, Arrays.copyOfRange(ek, 200, 400), -1).sw());
+        assertEquals(OK, card.send(MLKEMApplet.INS_LOAD_EK, 0, 0, Arrays.copyOf(ek, 200), -1).sw());
+        assertEquals(0x6985, card.send(MLKEMApplet.INS_LOAD_EK, 0x01, 0x90, Arrays.copyOfRange(ek, 400, 600), -1).sw());
+        // the error ended the session but not the load: the next part in order is accepted
+        assertEquals(OK, card.send(MLKEMApplet.INS_LOAD_EK, 0, 200, Arrays.copyOfRange(ek, 200, 400), -1).sw());
+        // only part of the key: no commit
+        assertEquals(0x6985, card.send(MLKEMApplet.INS_COMMIT_EK, 0, 0, mac, -1).sw());
+        assertEquals(OK, card.register(ek));
+        // after the commit only a new load from offset 0 is accepted
+        assertEquals(0x6985, card.send(MLKEMApplet.INS_LOAD_EK, 0, 200, Arrays.copyOfRange(ek, 200, 400), -1).sw());
+        assertEquals(0x6985, card.send(MLKEMApplet.INS_COMMIT_EK, 0, 0, mac, -1).sw());
+        assertEquals(OK, card.send(MLKEMApplet.INS_ENCAPS, 0, 0, null, -1).sw());
+    }
+
+    /**
+     * No field of a card object changes per command: such a field is an NVM write each time
+     * [JC-02, PERF-09]. The only mutable fields are the personalisation and life-cycle state.
+     */
+    @Test
+    void perCommandStateIsTransient() {
+        java.util.Set<String> allowed = java.util.Set.of(
+                "MLKEMApplet.lifeCycle", "MLKEMApplet.attackCount", "MLKEMApplet.loaded", "Suci.supiSet");
+        for (Class<?> c : new Class<?>[] { MLKEMApplet.class, MLKEM768.class, Suci.class, Keccak.class,
+                Poly.class, Sampler.class, Codec.class, Hmac.class }) {
+            for (Field f : c.getDeclaredFields()) {
+                int m = f.getModifiers();
+                if (!java.lang.reflect.Modifier.isFinal(m) && !f.isSynthetic()) {
+                    String name = c.getSimpleName() + "." + f.getName();
+                    assertTrue(allowed.contains(name), name + " is a mutable persistent field");
+                }
+            }
+        }
     }
 
     @Test

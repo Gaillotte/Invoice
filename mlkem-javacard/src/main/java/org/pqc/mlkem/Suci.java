@@ -62,7 +62,20 @@ public final class Suci {
     private static final short K_ICB = 16;
     private static final short K_MAC = 32;
     private static final short K_KS = 64;   // AES(ICB), the keystream block
-    private static final short KDF_LEN = 80;
+    private static final short AES_BLOCK = (short) 16;
+    /** X9.63 counter: 4 bytes, big-endian. */
+    private static final short CTR_LEN = (short) 4;
+    static final short KDF_LEN = 80;
+    /** Length of the st array: ready flag, bytes sent. */
+    static final short ST_LEN = (short) 2;
+    /** Largest response segment on a short APDU. */
+    static final short CHUNK_MAX = (short) 255;
+    /** scratch layout: [0..63] HMAC key block, [64..95] tag, [96..127] second tag (V2). */
+    static final short SCRATCH_LEN = (short) 128;
+    private static final short X_TAG = (short) 64;
+    private static final short X_TAG2 = (short) 96;
+    /** Length of the SUCI header that comes from the SUPI record: MCC/MNC and routing indicator. */
+    private static final short PLMN_RI_LEN = (short) 5;
 
     private final MLKEM768 kem;
     private final MessageDigest sha256;
@@ -85,10 +98,10 @@ public final class Suci {
         this.key = key;
         this.scratch = scratch;
         supi = new byte[SUPI_LEN];
-        supiChk = Config.HARDENED ? new short[2] : null;
+        supiChk = Config.HARDENED ? new short[ST_LEN] : null;
         io = JCSystem.makeTransientByteArray(IO_LEN, JCSystem.CLEAR_ON_RESET);
         kdf = JCSystem.makeTransientByteArray(KDF_LEN, JCSystem.CLEAR_ON_DESELECT);
-        st = JCSystem.makeTransientShortArray((short) 2, JCSystem.CLEAR_ON_RESET);
+        st = JCSystem.makeTransientShortArray(ST_LEN, JCSystem.CLEAR_ON_RESET);
         supiSet = NO;
     }
 
@@ -154,10 +167,31 @@ public final class Suci {
             Sec.step(kem.state, (short) 1);
         }
 
-        // AES-128-CTR on 5 bytes: one keystream block AES(key, ICB)
+        encryptMsin();
+        macTag();
+
+        // header
+        io[0] = HEAD_SUCI_IMSI;
+        Util.arrayCopyNonAtomic(supi, S_PLMN, io, (short) 1, PLMN_RI_LEN);   // MCC/MNC, routing indicator
+        io[6] = (byte) (supi[S_SCHEME] & 0x0F);
+        io[7] = supi[S_KEYID];
+
+        Util.arrayFillNonAtomic(kdf, (short) 0, KDF_LEN, (byte) 0);
+        Util.arrayFillNonAtomic(scratch, (short) 0, SCRATCH_LEN, (byte) 0);
+        Util.arrayFillNonAtomic(mk, (short) 0, (short) (MLKEM768.M_LEN + MLKEM768.K_LEN), (byte) 0);
+        if (Config.HARDENED) {
+            Sec.step(kem.state, (short) 1);
+            Sec.checkEq(kem.state[Sec.CF], (short) (MLKEM768.CF_EXPECTED + CF_SUCI));
+        }
+        st[1] = 0;
+        st[0] = YES;      // released only after every step and check [FI-10]
+    }
+
+    /** encMSIN = MSIN XOR AES-128(AES key, ICB): AES-128-CTR on 5 bytes, one keystream block. */
+    private void encryptMsin() {
         key.setKey(kdf, K_AES);
         aes.init(key, Cipher.MODE_ENCRYPT);
-        aes.doFinal(kdf, K_ICB, (short) 16, kdf, K_KS);
+        aes.doFinal(kdf, K_ICB, AES_BLOCK, kdf, K_KS);
         key.clearKey();
         for (short i = 0; i < MSIN_LEN; i++) {
             io[(short) (HEAD_LEN + i)] = (byte) (supi[(short) (S_MSIN + i)] ^ kdf[(short) (K_KS + i)]);
@@ -173,46 +207,31 @@ public final class Suci {
                 Sec.attack();
             }
         }
+    }
 
-        // tag = HMAC-SHA-256(MAC key, encMSIN), truncated to 8 bytes
-        Hmac.compute(sha256, kdf, K_MAC, io, HEAD_LEN, MSIN_LEN, scratch, (short) 0, scratch, (short) 64);
-        Util.arrayCopyNonAtomic(scratch, (short) 64, io, (short) (HEAD_LEN + MSIN_LEN), TAG_LEN);
+    /** tag = HMAC-SHA-256(MAC key, encMSIN), truncated to 8 bytes; V2 computes it twice [FI-04]. */
+    private void macTag() {
+        Hmac.compute(sha256, kdf, K_MAC, io, HEAD_LEN, MSIN_LEN, scratch, (short) 0, scratch, X_TAG);
+        Util.arrayCopyNonAtomic(scratch, X_TAG, io, (short) (HEAD_LEN + MSIN_LEN), TAG_LEN);
         if (Config.HARDENED) {
             Sec.step(kem.state, (short) 1);
-            // computed twice, compared in full [FI-04]
-            Hmac.compute(sha256, kdf, K_MAC, io, HEAD_LEN, MSIN_LEN, scratch, (short) 0, scratch, (short) 96);
+            Hmac.compute(sha256, kdf, K_MAC, io, HEAD_LEN, MSIN_LEN, scratch, (short) 0, scratch, X_TAG2);
             short diff = 0;
             for (short i = 0; i < Hmac.OUT_LEN; i++) {
-                diff |= (short) (scratch[(short) (64 + i)] ^ scratch[(short) (96 + i)]);
+                diff |= (short) (scratch[(short) (X_TAG + i)] ^ scratch[(short) (X_TAG2 + i)]);
             }
             Sec.checkEq(diff, (short) 0);
             Sec.step(kem.state, (short) 1);
         }
-
-        // header
-        io[0] = HEAD_SUCI_IMSI;
-        Util.arrayCopyNonAtomic(supi, S_PLMN, io, (short) 1, (short) 5);   // MCC/MNC, routing indicator
-        io[6] = (byte) (supi[S_SCHEME] & 0x0F);
-        io[7] = supi[S_KEYID];
-
-        Util.arrayFillNonAtomic(kdf, (short) 0, KDF_LEN, (byte) 0);
-        Util.arrayFillNonAtomic(scratch, (short) 0, (short) 128, (byte) 0);
-        Util.arrayFillNonAtomic(mk, (short) 0, (short) 64, (byte) 0);
-        if (Config.HARDENED) {
-            Sec.step(kem.state, (short) 1);
-            Sec.checkEq(kem.state[Sec.CF], (short) (MLKEM768.CF_EXPECTED + CF_SUCI));
-        }
-        st[1] = 0;
-        st[0] = YES;      // released only after every step and check [FI-10]
     }
 
     /** kdf[at..+32] = SHA-256(K || 000000ctr || c). */
     private void kdfBlock(byte[] mk, byte[] ct, byte ctr, short at) {
-        Util.arrayFillNonAtomic(scratch, (short) 0, (short) 4, (byte) 0);
-        scratch[3] = ctr;
+        Util.arrayFillNonAtomic(scratch, (short) 0, CTR_LEN, (byte) 0);
+        scratch[(short) (CTR_LEN - 1)] = ctr;
         sha256.reset();
         sha256.update(mk, MLKEM768.M_LEN, MLKEM768.K_LEN);
-        sha256.update(scratch, (short) 0, (short) 4);
+        sha256.update(scratch, (short) 0, CTR_LEN);
         sha256.doFinal(ct, (short) 0, MLKEM768.CT_LEN, kdf, at);
     }
 
@@ -245,8 +264,8 @@ public final class Suci {
         short n = apdu.setOutgoing();
         // at most 255 bytes per response, as GET_CT: Le = 00 (256) is answered with 255, which
         // ISO 7816-4 allows (fewer bytes, then 61xx) and every reader and simulator accepts
-        if (n == 0 || n > (short) 255) {
-            n = (short) 255;
+        if (n == 0 || n > CHUNK_MAX) {
+            n = CHUNK_MAX;
         }
         if (n > rem) {
             n = rem;
@@ -275,7 +294,7 @@ public final class Suci {
         }
         st[1] = end;
         rem = (short) (LEN - end);
-        ISOException.throwIt((short) (0x6100 | (rem > (short) 255 ? 0 : rem)));
+        ISOException.throwIt((short) (ISO7816.SW_BYTES_REMAINING_00 | (rem > CHUNK_MAX ? 0 : rem)));
     }
 
     /**

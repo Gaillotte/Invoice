@@ -33,6 +33,11 @@ public final class Sec {
     /** Size of the transient state array. */
     public static final short STATE_LEN = 2;
 
+    // verifyHmac scratch layout: [0..63] HMAC key block, [64..95] MAC, [96..127] key
+    private static final short X_MAC = (short) 64;
+    private static final short X_KEY = (short) 96;
+    private static final short X_LEN = (short) 128;
+
     private Sec() { }
 
     public static void attack() {
@@ -125,13 +130,13 @@ public final class Sec {
      */
     public static void verifyHmac(AESKey key, MessageDigest sha256, byte[] scratch,
                                   byte[] data, short dataLen, byte[] tag, short tagOff) {
-        key.getKey(scratch, (short) 96);
-        Hmac.compute(sha256, scratch, (short) 96, data, (short) 0, dataLen, scratch, (short) 0, scratch, (short) 64);
+        key.getKey(scratch, X_KEY);
+        Hmac.compute(sha256, scratch, X_KEY, data, (short) 0, dataLen, scratch, (short) 0, scratch, X_MAC);
         short diff = 0;
-        for (short i = 0; i < (short) 32; i++) {
-            diff |= (short) (scratch[(short) (64 + i)] ^ tag[(short) (tagOff + i)]);
+        for (short i = 0; i < Hmac.OUT_LEN; i++) {
+            diff |= (short) (scratch[(short) (X_MAC + i)] ^ tag[(short) (tagOff + i)]);
         }
-        Util.arrayFillNonAtomic(scratch, (short) 0, (short) 128, (byte) 0);
+        Util.arrayFillNonAtomic(scratch, (short) 0, X_LEN, (byte) 0);
         if (diff != 0) {
             ISOException.throwIt(ISO7816.SW_SECURITY_STATUS_NOT_SATISFIED);
         }

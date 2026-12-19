@@ -74,7 +74,7 @@ final class TestSupport {
             kem = new MLKEM768(ek, hek, ahat, chk,
                     new byte[MLKEM768.CT_LEN], new byte[MLKEM768.RHAT_LEN], new byte[MLKEM768.BLK_LEN],
                     new byte[MLKEM768.G_LEN], new byte[MLKEM768.RND_LEN],
-                    new short[Poly.N], new short[Poly.N], new short[100], state, jdkRandom());
+                    new short[Poly.N], new short[Poly.N], new short[Keccak.STATE_LEN], state, jdkRandom());
         }
 
         boolean register(byte[] key) {

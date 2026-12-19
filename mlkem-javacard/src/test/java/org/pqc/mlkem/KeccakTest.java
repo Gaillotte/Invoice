@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 /** Keccak against the JDK (SHA3-256, SHA3-512) and BouncyCastle (SHAKE128, SHAKE256). */
 class KeccakTest {
 
-    private final Keccak k = new Keccak(new short[100]);
+    private final Keccak k = new Keccak(new short[Keccak.STATE_LEN]);
 
     private byte[] run(short rate, byte domain, byte[] in, int outLen, int chunk) {
         k.init(rate, domain);

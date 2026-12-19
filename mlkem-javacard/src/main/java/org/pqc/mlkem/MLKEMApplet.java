@@ -69,7 +69,28 @@ public final class MLKEMApplet extends Applet {
     static final short ST_TERMINATED = (short) 0x7887;
 
     static final short HMAC_LEN = (short) 32;
+    /** Largest response segment on a short APDU (GET_CT, GET IDENTITY, GET RESPONSE). */
     static final short CHUNK_MAX = (short) 255;
+    /** Largest ENCRYPT input: 15 AES blocks, so that the output fits one short response. */
+    static final short ENCRYPT_MAX = (short) 240;
+    /** AES block size. */
+    static final short AES_BLOCK = (short) 16;
+    /** GET_INFO response: version (1), life cycle (2), attack counter (2). */
+    static final short INFO_LEN = (short) 5;
+
+    /** mk: m [0..31] then K [32..63]. */
+    static final short MK_LEN = (short) (MLKEM768.M_LEN + MLKEM768.K_LEN);
+    /** KDF and HMAC working space: HMAC key block (64), two 32-byte digests. */
+    static final short SCRATCH_LEN = (short) 128;
+    /** Offset in scratch of the session-key digest. */
+    static final short SCRATCH_DIGEST = (short) 64;
+    static final short FLAGS_LEN = (short) 1;
+
+    /** Transient RAM the applet allocates, cleared on deselect and on reset [JC-08, MEM-01]. */
+    static final short RAM_DESELECT = (short) (MLKEM768.RHAT_LEN + MLKEM768.BLK_LEN + MLKEM768.G_LEN
+            + 2 * Poly.N * 2 + 2 * Keccak.STATE_LEN + MK_LEN + SCRATCH_LEN + FLAGS_LEN + Suci.KDF_LEN
+            + (Config.HARDENED ? 2 * MLKEM768.STATE_LEN + MLKEM768.RND_LEN : 0));
+    static final short RAM_RESET = (short) (MLKEM768.CT_LEN + Suci.IO_LEN + 2 * Suci.ST_LEN);
 
     // persistent
     private final byte[] ek;
@@ -79,6 +100,7 @@ public final class MLKEMApplet extends Applet {
     private final Suci suci;
     private short lifeCycle;
     private short attackCount;
+    private short loaded;               // bytes of ek received in order since the last LOAD_EK at 0
     private final AESKey issuerKey;     // V2: 32-byte HMAC key, kept in a Key object [SE-02]
 
     // transient
@@ -91,6 +113,11 @@ public final class MLKEMApplet extends Applet {
     private final RandomData rng;
 
     private MLKEMApplet(byte[] bArray, short bOffset, byte bLength) {
+        // fail the install, not a later command, when the card has too little RAM [JC-08]
+        if (JCSystem.getAvailableMemory(JCSystem.MEMORY_TYPE_TRANSIENT_DESELECT) < RAM_DESELECT
+                || JCSystem.getAvailableMemory(JCSystem.MEMORY_TYPE_TRANSIENT_RESET) < RAM_RESET) {
+            ISOException.throwIt(ISO7816.SW_FILE_FULL);
+        }
         ek = new byte[MLKEM768.EK_LEN];
         ahat = new byte[MLKEM768.AHAT_LEN];
         chk = Config.HARDENED ? new short[MLKEM768.CHK_LEN] : null;   // V2 matrix checksums
@@ -104,16 +131,16 @@ public final class MLKEMApplet extends Applet {
         byte[] g = JCSystem.makeTransientByteArray(MLKEM768.G_LEN, JCSystem.CLEAR_ON_DESELECT);
         short[] acc = JCSystem.makeTransientShortArray(Poly.N, JCSystem.CLEAR_ON_DESELECT);
         short[] work = JCSystem.makeTransientShortArray(Poly.N, JCSystem.CLEAR_ON_DESELECT);
-        short[] keccak = JCSystem.makeTransientShortArray((short) 100, JCSystem.CLEAR_ON_DESELECT);
+        short[] keccak = JCSystem.makeTransientShortArray(Keccak.STATE_LEN, JCSystem.CLEAR_ON_DESELECT);
         short[] state = null;
         byte[] rnd = null;
         if (Config.HARDENED) {
             state = JCSystem.makeTransientShortArray(Sec.STATE_LEN, JCSystem.CLEAR_ON_DESELECT);
             rnd = JCSystem.makeTransientByteArray(MLKEM768.RND_LEN, JCSystem.CLEAR_ON_DESELECT);
         }
-        mk = JCSystem.makeTransientByteArray((short) 64, JCSystem.CLEAR_ON_DESELECT);
-        scratch = JCSystem.makeTransientByteArray((short) 128, JCSystem.CLEAR_ON_DESELECT);
-        flags = JCSystem.makeTransientByteArray((short) 1, JCSystem.CLEAR_ON_DESELECT);
+        mk = JCSystem.makeTransientByteArray(MK_LEN, JCSystem.CLEAR_ON_DESELECT);
+        scratch = JCSystem.makeTransientByteArray(SCRATCH_LEN, JCSystem.CLEAR_ON_DESELECT);
+        flags = JCSystem.makeTransientByteArray(FLAGS_LEN, JCSystem.CLEAR_ON_DESELECT);
 
         rng = RandomData.getInstance(RandomData.ALG_SECURE_RANDOM);
         sha256 = MessageDigest.getInstance(MessageDigest.ALG_SHA_256, false);
@@ -160,51 +187,60 @@ public final class MLKEMApplet extends Applet {
         } else {
             kem.wipe();
         }
-        Util.arrayFillNonAtomic(mk, (short) 0, (short) 64, (byte) 0);
+        Util.arrayFillNonAtomic(mk, (short) 0, MK_LEN, (byte) 0);
     }
 
+    /**
+     * One exception handler for every command, in both builds [ROB-05]: on any error the
+     * session is wiped and one status word is returned. Unexpected runtime exceptions all
+     * become 6F00 [ROB-06]. In V2 a detected attack is counted before anything else [JC-07].
+     */
     public void process(APDU apdu) {
         if (selectingApplet()) {
             return;
         }
-        if (Config.HARDENED) {
-            short sw = ISO7816.SW_NO_ERROR;
-            try {
-                dispatch(apdu);
-            } catch (ISOException e) {
-                sw = e.getReason();
-            } catch (RuntimeException e) {
-                sw = ISO7816.SW_UNKNOWN;     // any other failure: one fixed status word [FI-12, LG-14]
-            }
-            if ((short) (sw & (short) 0xFF00) == (short) 0x6100) {
-                ISOException.throwIt(sw);     // more SUCI bytes for GET RESPONSE: not an error
-            }
-            if (sw != ISO7816.SW_NO_ERROR) {
-                // wipe the session on every error
-                suci.drop();
-                kem.wipe();
-                Util.arrayFillNonAtomic(mk, (short) 0, (short) 64, (byte) 0);
-                Util.arrayFillNonAtomic(scratch, (short) 0, (short) 128, (byte) 0);
-                sessionKey.clearKey();
-                flags[0] = 0;
-                if (sw == Sec.SW_ATTACK) {
-                    // attack response: count, terminate after Config.MAX_ATTACKS events [FI-09]
-                    JCSystem.beginTransaction();
-                    attackCount++;
-                    if (attackCount >= Config.MAX_ATTACKS) {
-                        lifeCycle = ST_TERMINATED;
-                    }
-                    JCSystem.commitTransaction();
-                    if (lifeCycle == ST_TERMINATED) {
-                        issuerKey.clearKey();
-                        Util.arrayFillNonAtomic(ahat, (short) 0, MLKEM768.AHAT_LEN, (byte) 0);
-                    }
-                }
-                ISOException.throwIt(sw);
-            }
-        } else {
+        short sw = ISO7816.SW_NO_ERROR;
+        try {
             dispatch(apdu);
+        } catch (ISOException e) {
+            sw = e.getReason();
+        } catch (RuntimeException e) {
+            sw = ISO7816.SW_UNKNOWN;
         }
+        if (sw == ISO7816.SW_NO_ERROR) {
+            return;
+        }
+        if ((short) (sw & (short) 0xFF00) == ISO7816.SW_BYTES_REMAINING_00) {
+            ISOException.throwIt(sw);     // more SUCI bytes for GET RESPONSE: not an error
+        }
+        if (Config.HARDENED) {
+            if (sw == Sec.SW_ATTACK) {
+                // attack response [FI-09]: counted before anything else, terminate after
+                // Config.MAX_ATTACKS events; inline, so that V1 carries no method for it
+                JCSystem.beginTransaction();
+                attackCount++;
+                if (attackCount >= Config.MAX_ATTACKS) {
+                    lifeCycle = ST_TERMINATED;
+                }
+                JCSystem.commitTransaction();
+                if (lifeCycle == ST_TERMINATED) {
+                    issuerKey.clearKey();
+                    Util.arrayFillNonAtomic(ahat, (short) 0, MLKEM768.AHAT_LEN, (byte) 0);
+                }
+            }
+        }
+        wipeSession();
+        ISOException.throwIt(sw);
+    }
+
+    /** Ends the session: SUCI, workspace, m and K, scratch and session key [SEC-04]. */
+    private void wipeSession() {
+        suci.drop();
+        kem.wipe();
+        Util.arrayFillNonAtomic(mk, (short) 0, MK_LEN, (byte) 0);
+        Util.arrayFillNonAtomic(scratch, (short) 0, SCRATCH_LEN, (byte) 0);
+        sessionKey.clearKey();
+        flags[0] = 0;
     }
 
     private void dispatch(APDU apdu) {
@@ -256,6 +292,8 @@ public final class MLKEMApplet extends Applet {
                 break;
             case INS_LOCK:
                 if (Config.HARDENED) {
+                    // personalisation ends, registration is refused from now on [LG-05]; inline,
+                    // so that V1 carries no method for it [BLD-06]
                     if (buf[ISO7816.OFFSET_P1] != 0 || buf[ISO7816.OFFSET_P2] != 0) {
                         ISOException.throwIt(ISO7816.SW_INCORRECT_P1P2);
                     }
@@ -306,11 +344,18 @@ public final class MLKEMApplet extends Applet {
             // a new key invalidates the slot until COMMIT_EK succeeds
             JCSystem.beginTransaction();
             lifeCycle = ST_INSTALLED;
+            loaded = 0;
             JCSystem.commitTransaction();
             flags[0] = 0;
             suci.drop();
+        } else if (lifeCycle != ST_INSTALLED || off != loaded) {
+            // parts arrive in order, after a LOAD_EK at offset 0 [ROB-04]
+            ISOException.throwIt(ISO7816.SW_CONDITIONS_NOT_SATISFIED);
         }
-        Util.arrayCopy(buf, ISO7816.OFFSET_CDATA, ek, off, len);
+        // not atomic: the slot is invalid (ST_INSTALLED) until COMMIT_EK, so a torn write
+        // is never used [JC-05, JC-06]
+        Util.arrayCopyNonAtomic(buf, ISO7816.OFFSET_CDATA, ek, off, len);
+        loaded = (short) (off + len);   // written last: a torn part is sent again [JC-06]
     }
 
     private void commitEk(APDU apdu) {
@@ -324,9 +369,14 @@ public final class MLKEMApplet extends Applet {
             if (len != HMAC_LEN || (short) (buf[ISO7816.OFFSET_LC] & 0xFF) != HMAC_LEN) {
                 ISOException.throwIt(ISO7816.SW_WRONG_LENGTH);
             }
-            Sec.verifyHmac(issuerKey, sha256, scratch, ek, MLKEM768.EK_LEN, buf, ISO7816.OFFSET_CDATA);
         } else if (len != 0) {
             ISOException.throwIt(ISO7816.SW_WRONG_LENGTH);
+        }
+        if (lifeCycle != ST_INSTALLED || loaded != MLKEM768.EK_LEN) {
+            ISOException.throwIt(ISO7816.SW_CONDITIONS_NOT_SATISFIED);   // the whole key first [ROB-04]
+        }
+        if (Config.HARDENED) {
+            Sec.verifyHmac(issuerKey, sha256, scratch, ek, MLKEM768.EK_LEN, buf, ISO7816.OFFSET_CDATA);
         }
         if (!kem.registerPeer()) {
             ISOException.throwIt(ISO7816.SW_WRONG_DATA);
@@ -356,9 +406,9 @@ public final class MLKEMApplet extends Applet {
         // session key = first 16 bytes of SHA-256(K || 0x01); K itself is never output
         Util.arrayCopyNonAtomic(mk, MLKEM768.M_LEN, scratch, (short) 0, MLKEM768.K_LEN);
         scratch[MLKEM768.K_LEN] = (byte) 0x01;
-        sha256.doFinal(scratch, (short) 0, (short) (MLKEM768.K_LEN + 1), scratch, (short) 64);
-        sessionKey.setKey(scratch, (short) 64);
-        Util.arrayFillNonAtomic(scratch, (short) 0, (short) 128, (byte) 0);
+        sha256.doFinal(scratch, (short) 0, (short) (MLKEM768.K_LEN + 1), scratch, SCRATCH_DIGEST);
+        sessionKey.setKey(scratch, SCRATCH_DIGEST);
+        Util.arrayFillNonAtomic(scratch, (short) 0, SCRATCH_LEN, (byte) 0);
         Util.arrayFillNonAtomic(mk, (short) 0, MLKEM768.M_LEN, (byte) 0);          // m
         if (Config.HARDENED) {
             Util.arrayFillNonAtomic(mk, MLKEM768.M_LEN, MLKEM768.K_LEN, (byte) 0); // K [SE-06]
@@ -483,8 +533,8 @@ public final class MLKEMApplet extends Applet {
         if (le < n) {
             n = le;
         }
-        if (n > (short) 255) {
-            n = (short) 255;
+        if (n > CHUNK_MAX) {
+            n = CHUNK_MAX;
         }
         apdu.setOutgoingLength(n);
         apdu.sendBytesLong(kem.ciphertext(), off, n);
@@ -496,7 +546,7 @@ public final class MLKEMApplet extends Applet {
         if (buf[ISO7816.OFFSET_P1] != 0 || buf[ISO7816.OFFSET_P2] != 0) {
             ISOException.throwIt(ISO7816.SW_INCORRECT_P1P2);
         }
-        if (len == 0 || (len & 0x0F) != 0 || len > (short) 240) {
+        if (len == 0 || (short) (len & (short) (AES_BLOCK - 1)) != 0 || len > ENCRYPT_MAX) {
             ISOException.throwIt(ISO7816.SW_WRONG_LENGTH);
         }
         if (flags[0] != 1 || !sessionKey.isInitialized()) {
@@ -516,6 +566,6 @@ public final class MLKEMApplet extends Applet {
         buf[0] = Config.VERSION;
         Util.setShort(buf, (short) 1, lifeCycle);
         Util.setShort(buf, (short) 3, attackCount);
-        apdu.setOutgoingAndSend((short) 0, (short) 5);
+        apdu.setOutgoingAndSend((short) 0, INFO_LEN);
     }
 }

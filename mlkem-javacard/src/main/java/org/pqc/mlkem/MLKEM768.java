@@ -47,6 +47,9 @@ public final class MLKEM768 {
             + (3 * 64 + 896 + 1 + 32 + 128));
 
     /** Minimum non-zero coefficients in a CBD sample; a fault that zeroes r or e falls below [FI]. */
+    /** Shorts in the V2 state array (control-flow counter, output gate); equals Sec.STATE_LEN. */
+    static final short STATE_LEN = (short) 2;
+
     static final short MIN_NONZERO = (short) 64;
 
     /** The six orders of three polynomials, for shuffling [SC-08]. */
@@ -124,7 +127,7 @@ public final class MLKEM768 {
         xof.init(Keccak.RATE_SHA3_256, Keccak.SHA3);
         xof.absorb(ek, (short) 0, EK_LEN);
         xof.squeeze(g, (short) 0, K_LEN);
-        Util.arrayCopy(g, (short) 0, hek, (short) 0, K_LEN);
+        Util.arrayCopyNonAtomic(g, (short) 0, hek, (short) 0, K_LEN);   // slot still invalid: no atomicity needed [JC-05]
 
         for (short i = 0; i < (short) 3; i++) {
             for (short j = 0; j < (short) 3; j++) {
@@ -133,7 +136,7 @@ public final class MLKEM768 {
                     Util.setShort(ct, (short) (k << 1), work[k]);
                 }
                 short p = (short) (i * 3 + j);
-                Util.arrayCopy(ct, (short) 0, ahat, (short) (p * POLY16_LEN), POLY16_LEN);
+                Util.arrayCopyNonAtomic(ct, (short) 0, ahat, (short) (p * POLY16_LEN), POLY16_LEN);
                 if (Config.HARDENED) {
                     Sec.checksum(work, chk, (short) (p << 1));
                 }
@@ -172,8 +175,9 @@ public final class MLKEM768 {
             rng.generateData(rnd, (short) 0, RND_LEN);
             state[Sec.CF] = 0;
             state[Sec.GATE] = Sec.FALSE_H;
-            oy = (short) ((short) ((rnd[R_ORDER_Y] & 0xFF) % 6) * 3);
-            ou = (short) ((short) ((rnd[R_ORDER_U] & 0xFF) % 6) * 3);
+            // a random order 0..5 by multiply and shift: no % on a secret-dependent value [SEC-01, PERF-07]
+            oy = (short) ((short) (((rnd[R_ORDER_Y] & 0xFF) * 6) >> 8) * 3);
+            ou = (short) ((short) (((rnd[R_ORDER_U] & 0xFF) * 6) >> 8) * 3);
         }
 
         // (K, sigma) = G(m || H(ek))

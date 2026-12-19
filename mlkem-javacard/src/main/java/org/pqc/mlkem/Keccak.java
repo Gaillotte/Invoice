@@ -4,10 +4,12 @@ package org.pqc.mlkem;
  * Keccak-f[1600] sponge with SHA3-256, SHA3-512, SHAKE128 and SHAKE256 modes.
  *
  * <p>Java Card has no transient int arrays, so the 1600-bit state lives in a
- * {@code short[100]} (four 16-bit words per lane, little-endian). The permutation
- * works on those 16-bit words with short operations only, in place: theta and chi
- * keep columns and rows in locals, rho and pi follow the pi cycle with one
- * temporary lane, so the sponge needs only the 200-byte state. The round is
+ * transient {@code short[STATE_LEN]}: 100 words (four 16-bit words per lane,
+ * little-endian), then the sponge rate, position, domain and phase, so that no field
+ * of this persistent object changes per command. The permutation works on the 16-bit
+ * words with short operations only, in place: theta and chi keep columns and rows in
+ * locals, rho and pi follow the pi cycle with one temporary lane, so the sponge needs
+ * only 208 bytes of RAM. The round is
  * generated, unrolled and free of method calls by scripts/gen-keccak.py.
  */
 public final class Keccak {
@@ -20,28 +22,37 @@ public final class Keccak {
     public static final short RATE_SHAKE128 = (short) 168;
     public static final short RATE_SHAKE256 = (short) 136;
 
-    private final short[] st;
-    private short rate;
-    private short pos;
-    private byte domain;
-    private boolean squeezing;
+    /** Words of the 1600-bit Keccak state: 25 lanes of four 16-bit words. */
+    static final short WORDS = (short) 100;
+    // Sponge variables, kept in the transient array after the state words: as fields of
+    // this persistent object, every update would be an NVM write [JC-02, PERF-09].
+    private static final short I_RATE = WORDS;
+    private static final short I_POS = (short) (WORDS + 1);
+    private static final short I_DOMAIN = (short) (WORDS + 2);
+    private static final short I_SQUEEZING = (short) (WORDS + 3);
+    /** Length of the transient array the caller allocates: state words and sponge variables. */
+    public static final short STATE_LEN = (short) (WORDS + 4);
 
-    /** @param state transient short[100] owned by the caller */
+    private final short[] st;
+
+    /** @param state transient short[STATE_LEN] owned by the caller */
     public Keccak(short[] state) {
         st = state;
     }
 
     public void init(short rateBytes, byte domainSuffix) {
-        for (short i = 0; i < (short) 100; i++) {
+        for (short i = 0; i < WORDS; i++) {
             st[i] = 0;
         }
-        rate = rateBytes;
-        domain = domainSuffix;
-        pos = 0;
-        squeezing = false;
+        st[I_RATE] = rateBytes;
+        st[I_DOMAIN] = domainSuffix;
+        st[I_POS] = 0;
+        st[I_SQUEEZING] = 0;
     }
 
     public void absorb(byte[] in, short off, short len) {
+        final short rate = st[I_RATE];
+        short pos = st[I_POS];
         for (short i = 0; i < len; i++) {
             xorByte(pos, in[(short) (off + i)]);
             pos++;
@@ -50,24 +61,29 @@ public final class Keccak {
                 pos = 0;
             }
         }
+        st[I_POS] = pos;
     }
 
     public void absorbByte(byte b) {
+        short pos = st[I_POS];
         xorByte(pos, b);
         pos++;
-        if (pos == rate) {
+        if (pos == st[I_RATE]) {
             permute();
             pos = 0;
         }
+        st[I_POS] = pos;
     }
 
     public void squeeze(byte[] out, short off, short len) {
-        if (!squeezing) {
-            xorByte(pos, domain);
+        final short rate = st[I_RATE];
+        short pos = st[I_POS];
+        if (st[I_SQUEEZING] == 0) {
+            xorByte(pos, (byte) st[I_DOMAIN]);
             xorByte((short) (rate - 1), (byte) 0x80);
             permute();
             pos = 0;
-            squeezing = true;
+            st[I_SQUEEZING] = 1;
         }
         for (short i = 0; i < len; i++) {
             if (pos == rate) {
@@ -77,14 +93,14 @@ public final class Keccak {
             out[(short) (off + i)] = (byte) (st[(short) (pos >> 1)] >> ((pos & 1) << 3));
             pos++;
         }
+        st[I_POS] = pos;
     }
 
-    /** Clears the state (SE-06). */
+    /** Clears the state and the sponge variables [SEC-04]. */
     public void wipe() {
-        for (short i = 0; i < (short) 100; i++) {
+        for (short i = 0; i < STATE_LEN; i++) {
             st[i] = 0;
         }
-        pos = 0;
     }
 
     // ---------------------------------------------------------------- bytes

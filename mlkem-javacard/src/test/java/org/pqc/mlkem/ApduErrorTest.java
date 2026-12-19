@@ -124,8 +124,8 @@ class ApduErrorTest {
         for (int i = 0; i < in.length; i++) {
             in[i] = (byte) (i * 7);
         }
-        Keccak a = new Keccak(new short[100]);
-        Keccak b = new Keccak(new short[100]);
+        Keccak a = new Keccak(new short[Keccak.STATE_LEN]);
+        Keccak b = new Keccak(new short[Keccak.STATE_LEN]);
         a.init(Keccak.RATE_SHAKE128, Keccak.SHAKE);
         b.init(Keccak.RATE_SHAKE128, Keccak.SHAKE);
         a.absorb(in, (short) 0, (short) in.length);
