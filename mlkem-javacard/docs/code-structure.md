@@ -40,7 +40,7 @@ mlkem-javacard/
 │   │   ├── Codec.java           encodings, Compress
 │   │   ├── Sampler.java         SampleNTT, PRF, CBD (eta = 2)
 │   │   ├── MLKEM768.java        peer-key registration, Encaps
-│   │   ├── Hmac.java            HMAC-SHA-256 on SHA-256
+│   │   ├── Hmac.java            one-shot SHA-256 and HMAC
 │   │   ├── Suci.java            PQ-SUCI builder and output
 │   │   └── MLKEMApplet.java     APDU commands, life cycle
 │   ├── v1/java/org/pqc/mlkem/   CARD, V1 only
@@ -52,6 +52,8 @@ mlkem-javacard/
 │   │   ├── Debug.java           empty stand-in, not in the CAP
 │   │   └── Sec.java             countermeasure helpers
 │   ├── test/java/org/pqc/mlkem/ HOST: JUnit suite
+│   ├── test/java/org/pqc/nvm/   HOST: NVM write probe
+│   ├── simext/java/             HOST: 3.0.5 one-shot classes for jCardSim
 │   ├── test/resources/          NIST ACVP vectors
 │   ├── oracle/java/.../oracle/  HOST: BouncyCastle peer
 │   ├── host/java/.../host/      HOST: mlkem-host CLI, SIDF
@@ -153,7 +155,7 @@ None of this code goes to the card. It is compiled for Java 17.
 
 ### Test suite: `src/test/java/org/pqc/mlkem/`
 
-A JUnit 5 suite that runs the applet and the library inside the jCardSim 2.2.2 simulator. The same classes run twice: `gradle testV1` against the V1 build and `gradle testV2` against the V2 build. Tests whose name starts with `v1` or `v2` run only in that build. The tests sit in the same package as the card code, so they can reach package-private methods such as `Poly.montRed`.
+A JUnit 5 suite that runs the applet and the library inside the jCardSim 2.2.2 simulator, plus the Java Card 3.0.5 one-shot classes of src/simext (jCardSim 2.2.2 has none; the build adds them to an unsigned copy of its jar, the simJar task). The same classes run twice: `gradle testV1` against the V1 build and `gradle testV2` against the V2 build. Tests whose name starts with `v1` or `v2` run only in that build. The tests sit in the same package as the card code, so they can reach package-private methods such as `Poly.montRed`.
 
 | File | Kind | What it covers |
 | --- | --- | --- |
@@ -165,10 +167,11 @@ A JUnit 5 suite that runs the applet and the library inside the jCardSim 2.2.2 s
 | `AppletTest.java` | Applet | Every APDU command: state checks, lengths, bad keys, Encaps then Decaps by the peer then AES; V1 debug commands; V2 issuer MAC, lock, absent debug commands, self-termination. |
 | `CountermeasureTest.java` | Fault simulation | Corrupts Â, t̂ and checksums: V2 must refuse to output, V1 silently gives a wrong result. Also checks that randomisation does not change the result and that the control-flow counter reaches its expected value. |
 | `SuciTest.java` | PQ-SUCI | KDF against BouncyCastle, SUPI encoding, V1 known answers from ACVP vectors, round trip through the host SIDF, tampering, single use, GET RESPONSE chaining, precomputation, command errors, V2 issuer MAC and LOCK, corrupted SUPI (V2: 6FA0). |
-| `ApduErrorTest.java` | Applet | Every command’s refusal paths (wrong P1-P2, length, state), V1 debug command checks, V2 LOCK and COMMIT\_EK lengths, V2 stuck RNG detection, Keccak.absorbByte across the rate. Added from the coverage analysis. |
+| `ApduErrorTest.java` | Applet | Every command’s refusal paths (wrong P1-P2, length, state), V1 debug command checks, V2 LOCK and COMMIT\_EK lengths, V2 stuck RNG detection (the random generator is replaced through OneShots.random), Keccak.absorbByte across the rate. Added from the coverage analysis. |
 | `TearingTest.java` | Applet | Power cuts: between any two personalisation commands (the key load then restarts cleanly), and while a SUCI is prepared or partly read (it is dropped). A cut is a jCardSim reset that also clears the transient memory, which the simulator does not do by itself. Added by the code review. |
 | `HostFlowTest.java` | End-to-end | The host tool’s flow (`MlkemCard`, `Check`, `SuciCheck`) over the simulator instead of a reader: personalise then check, wrong peer key, wrong issuer key, personalise with a SUPI then `suci-check`. |
-| `RamUsageTest.java` | Measurement | Counts every transient (RAM) and persistent (NVM) array and Key object the applet allocates, and checks that Encaps and GET IDENTITY allocate nothing more. Writes `build/reports/ram/ram-v1.txt` and `ram-v2.txt`. |
+| `RamUsageTest.java` | Measurement | Counts every transient (RAM) and persistent (NVM) array and Key object the applet allocates, and checks that Encaps and GET IDENTITY allocate nothing more. NvmWriteTest (next row) checks that they write nothing to NVM. Writes `build/reports/ram/ram-v1.txt` and `ram-v2.txt`. |
+| `NvmWriteTest.java` | NVM writes | Runs ENCAPS, GET\_CT, ENCRYPT, PREPARE\_SUCI, GET IDENTITY and GET RESPONSE on a bytecode-rewritten copy of the applet and fails on any persistent array or field store, allocation, transaction, key update or call on a persistent crypto object; also checks that every one-shot crypto object is closed. A second test checks that the probe does see the personalisation writes. Uses NvmLoader and NvmProbe in src/test/java/org/pqc/nvm/. |
 | `EncapsTimeTest.java` | Measurement | Runs Encaps, SET\_SUPI, GET IDENTITY and GET RESPONSE under the profiling agent; skipped in the normal suites. Feeds the time estimate. |
 
 ### Reference peer: `src/oracle/java/org/pqc/oracle/`
@@ -202,7 +205,7 @@ Used only by `gradle profileV1` / `profileV2` / `time`.
 
 ### `build.gradle` and `settings.gradle`
 
-`settings.gradle` only names the project. `build.gradle` declares one source set per folder (`v1`, `v2`, `oracle`, `host`, `prof`, `test`) and these tasks:
+`settings.gradle` only names the project. `build.gradle` declares one source set per folder (`v1`, `v2`, `oracle`, `host`, `prof`, simext, `test`) and these tasks:
 
 | Task | What it does | Output |
 | --- | --- | --- |
@@ -210,7 +213,8 @@ Used only by `gradle profileV1` / `profileV2` / `time`.
 | `check` | `testV1` + `testV2` + `checkV1Clean` + `checkV2Clean` |  |
 | `checkV1Clean` | Fail if a V1 class refers to `Sec` |  |
 | `checkV2Clean` | Fail if a V2 class refers to `Debug` |  |
-| `fetchJcSdk` | Download the four Oracle Java Card SDK jars over HTTPS (no git), check each against its pinned SHA-256, and put them in `.jcsdk/`, unless `jcHome` or `JC_HOME` is set | `.jcsdk/` |
+| `fetchJcSdk` | Download the five Oracle Java Card SDK jars (the fifth, api\_classic-3.0.5.jar, is the API the card code compiles against) over HTTPS (no git), check each against its pinned SHA-256, and put them in `.jcsdk/`, unless `jcHome` or `JC_HOME` is set | `.jcsdk/` |
+| `simJar` | Unsigned copy of the jCardSim 2.2.2 jar with the one-shot classes of src/simext added (MessageDigest.OneShot, Cipher.OneShot, RandomData.OneShot); the tests run on it | `build/libs/` |
 | `capV1`, `capV2`, `cap` | Convert the classes to a CAP (Java Card 3.0.5), run the off-card verifier, write the SHA-256 | `build/cap/mlkem-v1.cap`, `mlkem-v2.cap`, `.sha256` |
 | `convertDebugV1/V2` | Convert with debug information, for the stack and time tools | `build/cap-debug/` |
 | `stackV1/V2`, `stack` | Worst-case stack from the debug CAP (`scripts/cap-stack.py`) | `build/reports/ram/stack-v*.txt` |

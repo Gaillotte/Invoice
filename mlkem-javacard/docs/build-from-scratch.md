@@ -17,7 +17,7 @@ Everything except the real-card step runs on the host with no card attached. The
 | 5. Measurements | RAM, stack, Encaps time reports | `gradle time stack` | about 15 s |
 | 6. Real card (optional) | Applet installed, personalised, checked | `scripts/card-test.sh v1` | about a minute |
 
-\*Measured on 18 December 2026 with a fresh clone, an empty SDK folder and Gradle’s dependency cache already filled. With an empty Gradle cache, add the time to download about 30 MB of dependencies, plus about 1.5 MB for the four SDK jars.
+\*Measured on 18 December 2026 with a fresh clone, an empty SDK folder and Gradle’s dependency cache already filled. With an empty Gradle cache, add the time to download about 30 MB of dependencies, plus about 1.6 MB for the five SDK jars.
 
 The whole sequence, once the prerequisites are installed:
 
@@ -70,7 +70,7 @@ python3 --version    # 3.8 or later
 | Host | Used for |
 | --- | --- |
 | `github.com` | The repository, the GlobalPlatformPro release |
-| `raw.githubusercontent.com` | The four Java Card SDK jars (`martinpaljak/oracle_javacard_sdks`, pinned commit) |
+| `raw.githubusercontent.com` | The five Java Card SDK jars (`martinpaljak/oracle_javacard_sdks`, pinned commit) |
 | `objects.githubusercontent.com`, `release-assets.githubusercontent.com` | The `gp.jar` download (GitHub release redirect) |
 | `maven-central.storage-download.googleapis.com`, `repo1.maven.org` | jCardSim 2.2.2, BouncyCastle 1.87, JUnit 5.11, ASM 9.8 |
 | `plugins.gradle.org`, `services.gradle.org` | Gradle itself, if installed through the network |
@@ -122,11 +122,11 @@ The CAP conversion and the off-card verifier come from the Oracle Java Card SDK 
 
 1. `gradle -PjcHome=<kit folder> ...`, a kit you already have;
 2. the `JC_HOME` environment variable;
-3. otherwise the task `fetchJcSdk` downloads the four jars the build needs, once, into `.jcsdk/jc320v25.1_kit/lib/`, from `raw.githubusercontent.com/martinpaljak/oracle_javacard_sdks` at a pinned commit (`b8a59c0e...`), and checks each against a SHA-256 pinned in `build.gradle`.
+3. otherwise the task `fetchJcSdk` downloads the five jars the build needs, once, into `.jcsdk/jc320v25.1_kit/lib/`, from `raw.githubusercontent.com/martinpaljak/oracle_javacard_sdks` at a pinned commit (`b8a59c0e...`), and checks each against a SHA-256 pinned in `build.gradle`.
 
 ### Automatic (default)
 
-Nothing to do. The first `gradle cap` (or `time`, `stack`) runs `fetchJcSdk`. It downloads only `tools.jar`, `json.jar`, `jctasks_tools.jar` and `commons-cli-1.9.0.jar` (about 1.5 MB) over HTTPS, with no git and no external process. Each jar must match its pinned SHA-256: a mismatch fails the build and keeps nothing, and a damaged jar is downloaded again on the next run. Later runs reuse the jars. `.jcsdk/` is ignored by git.
+Nothing to do. The first `gradle cap` (or `time`, `stack`) runs `fetchJcSdk`. It downloads only `tools.jar`, `json.jar`, `jctasks_tools.jar` and `commons-cli-1.9.0.jar` for the converter, plus api\_classic-3.0.5.jar, the Java Card 3.0.5 API the card code compiles against (about 1.6 MB in all), over HTTPS, with no git and no external process. Each jar must match its pinned SHA-256: a mismatch fails the build and keeps nothing, and a damaged jar is downloaded again on the next run. Later runs reuse the jars. `.jcsdk/` is ignored by git.
 
 To fetch it on its own:
 
@@ -211,8 +211,8 @@ Outputs:
 
 | File | What it is |
 | --- | --- |
-| `build/cap/mlkem-v1.cap` (+ `.sha256`) | V1 CAP file, about 66.1 KB on disk, 14,550 B loaded |
-| `build/cap/mlkem-v2.cap` (+ `.sha256`) | V2 CAP file, about 75.6 KB on disk, 17,055 B loaded |
+| `build/cap/mlkem-v1.cap` (+ `.sha256`) | V1 CAP file, about 67.1 KB on disk, 14,698 B loaded |
+| `build/cap/mlkem-v2.cap` (+ `.sha256`) | V2 CAP file, about 76.9 KB on disk, 17,272 B loaded |
 | `build/libs/mlkem-host.jar` | Runnable host tool, BouncyCastle included |
 | `build/libs/mlkem-javacard-v1.jar`, `-v2.jar` | Card classes as plain jars (from `assemble`) |
 
@@ -246,8 +246,8 @@ Expected figures (the values in the docs and README):
 |  | V1 | V2 |
 | --- | --- | --- |
 | Transient RAM (applet) | 4,018 B | 4,182 B |
-| Worst-case stack | 444 B | 448 B |
-| Weighted units per Encaps | 2,233,543 | 2,370,550 |
+| Worst-case stack | 446 B | 450 B |
+| Weighted units per Encaps | 2,233,633 | 2,370,684 |
 | Encaps estimate at 2 / 1 / 0.5 M units/s | 1.12 / 2.25 / 4.50 s | 1.20 / 2.40 / 4.79 s |
 | Weighted units per GET IDENTITY (new PQ-SUCI) | 2,248,834 | about 2,390,000 (varies with the shuffling) |
 
@@ -345,14 +345,14 @@ The setup is correct when all of the following hold:
 | Check | Where | Expected |
 | --- | --- | --- |
 | Build result | console | `BUILD SUCCESSFUL` |
-| Tests | `build/test-results/testV1`, `testV2` | 107 tests each, 0 failures (29 and 4 skipped) |
+| Tests | `build/test-results/testV1`, `testV2` | 109 tests each, 0 failures (29 and 4 skipped) |
 | V1 is clean | console | `checkV1Clean: no V1 class refers to Sec` |
 | V2 is clean | console | `checkV2Clean: no V2 class refers to Debug` |
 | CAP files | `build/cap/` | `mlkem-v1.cap`, `mlkem-v2.cap` and two `.sha256` files |
 | Off-card verifier | console | `Verification completed with 0 warnings and 0 errors`, once per CAP |
 | RAM | `build/reports/ram/ram-v*.txt` | “Transient RAM, applet total” 4010 B (V1), 4174 B (V2) |
-| Stack | `build/reports/ram/stack-v*.txt` | “about 444 B” (V1), “about 448 B” (V2) |
-| Time | `build/reports/time/time-v*.txt` | weighted units, slowest run: 2,233,543 (V1), 2,370,550 (V2) |
+| Stack | `build/reports/ram/stack-v*.txt` | “about 446 B” (V1), “about 450 B” (V2) |
+| Time | `build/reports/time/time-v*.txt` | weighted units, slowest run: 2,233,633 (V1), 2,370,684 (V2) |
 | Host tool | `java -jar build/libs/mlkem-host.jar` | prints its usage |
 
 This exact sequence was last run on 19 December 2026, with PQ-SUCI, on a fresh clone with an empty `.jcsdk/`: `check cap hostJar` took about 20 s and `time stack` about 15 s, every check above passed, and the figures matched.

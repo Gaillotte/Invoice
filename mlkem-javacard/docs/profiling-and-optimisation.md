@@ -196,13 +196,13 @@ The tables above record the optimisation as it was measured. Three later changes
 
 | Measured now | V1 | V2 |
 | --- | --- | --- |
-| Loaded code | 14,550 B | 17,055 B (+2,505 B, +17 %) |
+| Loaded code | 14,698 B | 17,272 B (+2,574 B, +18 %) |
 | Transient RAM | 4,018 B | 4,182 B |
-| Stack, worst case (GET IDENTITY path) | 384 B in 10 frames, about 444 B with VM overhead | 388 B in 10 frames, about 448 B |
-| Encaps, weighted units | 2,233,543 | 2,370,550 at most |
-| Java Card bytecodes per Encaps | 1,629,969 | 1,762,170 at most |
+| Stack, worst case (GET IDENTITY path) | 386 B in 10 frames, about 446 B with VM overhead | 390 B in 10 frames, about 450 B |
+| Encaps, weighted units | 2,233,633 | 2,370,684 at most |
+| Java Card bytecodes per Encaps | 1,629,994 | 1,762,207 at most |
 | Encaps at 0.5–2 M units/s | 1.1–4.5 s | 1.2–4.7 s (+6.1 %) |
-| GET IDENTITY, weighted units | 2,236,133 | about 2,374,121 at most |
+| GET IDENTITY, weighted units | 2,236,331 | about 2,374,457 at most |
 
 ## Limits and next steps
 

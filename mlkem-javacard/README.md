@@ -60,16 +60,17 @@ Test reports: `build/reports/tests/testV1/` and `build/reports/tests/testV2/`.
 | `RamUsageTest` | Transient RAM and NVM allocated at install, read from jCardSim and named per field; no allocation during three full sessions; RAM within the V1 (4 KB) or V2 (4.5 KB) target. Writes `build/reports/ram/ram-v*.txt` |
 | `SuciTest` | PQ-SUCI: X9.63 KDF against BouncyCastle, SUPI encoding, V1 known answer on ACVP vectors, 20 SUCIs deconcealed by the host SIDF, tampering, single use, 61xx chaining, PREPARE_SUCI across reselect, ENCAPS invalidates a prepared SUCI, command errors, V2 issuer MAC, LOCK, corrupted SUPI and error drop |
 | `ApduErrorTest` | Every command's wrong P1-P2, wrong length and wrong state; V1 debug command checks; V2 LOCK and COMMIT_EK lengths; V2 stuck RNG → 6FA0; `Keccak.absorbByte` across the rate. Added from the coverage analysis |
+| `NvmWriteTest` | ENCAPS, GET_CT, ENCRYPT, PREPARE_SUCI and GET IDENTITY + GET RESPONSE chains on a bytecode-rewritten copy of the applet: no persistent store, allocation, transaction, key update or persistent crypto call; every one-shot object closed. A second test checks that the probe sees the personalisation writes |
 | `TearingTest` | Power cut between any two personalisation commands, then the key load restarts cleanly; a power cut drops a prepared or partly sent SUCI. Added by the code review |
 | `EncapsTimeTest` | Runs only under the profiling agent (`gradle time`): counts the bytecodes of registration, 20 ENCAPS commands and GET_CT, and checks that each instrumented Encaps still decapsulates on the host. Skipped in `testV1`/`testV2` |
 
 `AppletTest` also installs V2 with the issuer key wrapped in a `C9` TLV, as some cards
 pass the GlobalPlatform install parameters.
 
-Current result: **testV1 107 tests, 0 failed (28 V2-only skipped, plus EncapsTimeTest); testV2 107 tests, 0 failed (3 V1-only skipped, plus EncapsTimeTest).**
+Current result: **testV1 109 tests, 0 failed (28 V2-only skipped, plus EncapsTimeTest); testV2 109 tests, 0 failed (3 V1-only skipped, plus EncapsTimeTest).**
 
 Code coverage (`gradle coverage`, details in `docs/test-and-coverage.pdf`): the tests execute
-1,634 of the 1,659 card source lines, V1 and V2 merged (98.5 %), and 89 to 91 % of branch outcomes
+1,653 of the 1,678 card source lines, V1 and V2 merged (98.5 %), and 89 to 91 % of branch outcomes
 in each build. Lines are counted exactly by the profiling agent in coverage mode: JaCoCo, also run, marks
 lines that end in a throw as missed. The 25 lines not run cannot be reached by a command (private
 constructors, code after a throw, V2 fault-only second checks, the catch-all handlers, the install-time
@@ -94,33 +95,34 @@ SDK 3.2 converter, `-target 3.0.5 -i`; both CAPs pass the off-card verifier:
 
 | Component | V1 | V2 | Δ |
 |---|---|---|---|
-| Method (bytecode) | 12,611 B | 14,875 B | +2,264 B |
-| ConstantPool | 577 B | 621 B | +44 B |
-| RefLocation | 606 B | 803 B | +197 B |
+| Method (bytecode) | 12,772 B | 15,086 B | +2,314 B |
+| ConstantPool | 569 B | 629 B | +60 B |
+| RefLocation | 599 B | 799 B | +200 B |
 | StaticField (NTT and Keccak tables) | 488 B | 488 B | 0 |
-| Header, Directory, Import, Applet, Class | 268 B | 268 B | 0 |
-| **Loaded code** | **14,550 B** | **17,055 B** | **+2,505 B (+17 %)** |
+| Header, Directory, Import, Applet, Class | 270 B | 270 B | 0 |
+| **Loaded code** | **14,698 B** | **17,272 B** | **+2,574 B (+18 %)** |
 
 Moving the debug code out of V2 and the V2-only helpers out of V1, and removing two
 unused methods (found by the coverage analysis), saved 164 B (V1) and 144 B (V2): the
 figures were 14,426 B and 17,039 B. The code review against `docs/coding-guidelines.pdf`
 (named constants, one error handler, in-order key loading, an install-time RAM check, the Keccak
-sponge variables moved into RAM) then brought them from 14,262 B and 16,895 B to the figures above;
-see `docs/code-review.pdf`.
+sponge variables moved into RAM) then brought them from 14,262 B and 16,895 B to 14,550 B and 17,055 B;
+see `docs/code-review.pdf`. The move to the Java Card 3.0.5 one-shot crypto objects (see
+below) then gave the figures above.
 
 PQ-SUCI (`Suci`, `Hmac` and five commands) added 1,706 B (V1) and 1,933 B (V2): the
 Encaps applet alone was 12,720 B and 15,106 B. Before the performance work (see Encaps
 time) the loaded code was 6,805 B (V1) and 8,376 B (V2); the unrolled Keccak round
 accounts for most of that growth.
 
-The `.cap` files themselves are larger (about 66 KB for V1, 76 KB for V2) because they
+The `.cap` files themselves are larger (about 67 KB for V1, 77 KB for V2) because they
 also carry the class files and the Descriptor component, which GlobalPlatformPro does
 not send to the card. On top of the code, an installed instance holds about 5.8 KB of
 persistent data (ek, Â, H(ek)) and the 12 B SUPI record; V2 adds 48 B of matrix checksums
 and 4 B of SUPI checksum.
 
 The SDK comes from `-PjcHome=<kit dir>` or `$JC_HOME`; otherwise the build downloads
-the four `jc320v25.1_kit` jars it uses (about 1.5 MB) once, at a pinned commit of
+the five `jc320v25.1_kit` jars it uses (about 1.5 MB) once, at a pinned commit of
 github.com/martinpaljak/oracle_javacard_sdks, into `.jcsdk/`, and checks each against a
 SHA-256 pinned in `build.gradle` (no git, no external process). The converter needs JDK 17 or later. The card must support `int`
 (the converter warns: "This package requires int support").
@@ -139,8 +141,8 @@ and `gradle stack` (`scripts/cap-stack.py`, report in `build/reports/ram/stack-v
 | Transient arrays, clear on reset (ciphertext, SUCI header/tail and state) | 1,113 B | 1,113 B |
 | Session key (AES-128, transient) | 16 B | 16 B |
 | **Transient RAM allocated by the applet** | **4,018 B** | **4,182 B** |
-| Java Card stack, worst case (frames only) | 384 B, 10 frames | 388 B, 10 frames |
-| Stack with 6 B VM overhead per frame | about 444 B | about 448 B |
+| Java Card stack, worst case (frames only) | 386 B, 10 frames | 390 B, 10 frames |
+| Stack with 6 B VM overhead per frame | about 446 B | about 450 B |
 | **Transient RAM + stack** | **about 4.4 KB** | **about 4.6 KB** |
 
 PQ-SUCI added 105 B of RAM (80 B KDF output, 21 B SUCI header and tail, 4 B state) and
@@ -167,6 +169,14 @@ Keccak sponge's rate, position, domain and phase from NVM fields into its transi
   `getAvailableMemory(MEMORY_TYPE_TRANSIENT_DESELECT)`; the transient figure is what that
   call must return at install.
 - NVM data, for comparison: 5,836 B (V1) and 5,888 B plus a 32 B issuer key (V2).
+- **No NVM writes during a session.** ENCAPS, GET_CT, ENCRYPT, PREPARE_SUCI, GET IDENTITY and
+  GET RESPONSE use the Java Card 3.0.5 one-shot objects (`MessageDigest.OneShot`,
+  `Cipher.OneShot`, `RandomData.OneShot`), opened for one operation and closed in a `finally`
+  block, instead of persistent objects from `getInstance`, whose state many cards keep in NVM.
+  V2 keeps one persistent `MessageDigest`, for the issuer HMAC of COMMIT_EK and SET_SUPI only.
+  `NvmWriteTest` rewrites the card bytecode to report every persistent write and checks that
+  these commands make none. jCardSim 2.2.2 has no one-shot classes, so the build adds strict
+  simulator versions from `src/simext` (no `update`, one operation per open).
 
 ## Encaps time
 
@@ -187,13 +197,13 @@ The profile and the optimisations are explained in
 
 | One ENCAPS command | V1 first build | **V1 now** | V2 first build | **V2 now** |
 |---|---|---|---|---|
-| Java Card bytecodes executed (measured) | 3,553,052 | **1,629,969** | 3,607,651 | **1,762,170** |
+| Java Card bytecodes executed (measured) | 3,553,052 | **1,629,994** | 3,607,651 | **1,762,207** |
 | Weighted units (V2: slowest of 20 runs) | 6.66 M | **2.23 M** | 6.73 M | **2.37 M** |
 | Time at 2 M simple bytecodes/s | 3.3 s | **1.1 s** | 3.4 s | **1.2 s** |
 | Time at 1 M simple bytecodes/s | 6.7 s | **2.2 s** | 6.7 s | **2.4 s** |
 | Time at 0.5 M simple bytecodes/s | 13.3 s | **4.5 s** | 13.5 s | **4.7 s** |
 | Peer-key registration, one-off, at 1 M/s | 18.2 s | **4.7 s** | 18.8 s | **4.8 s** |
-| Transient RAM + worst-case stack | 4,317 B | **4,462 B** | 4,485 B | **4,630 B** |
+| Transient RAM + worst-case stack | 4,317 B | **4,464 B** | 4,485 B | **4,632 B** |
 | GET IDENTITY with a new SUCI, weighted units | – | **2.24 M** | – | **2.37 M** |
 | GET IDENTITY at 2 / 1 / 0.5 M/s | – | **1.1 / 2.2 / 4.5 s** | – | **1.2 / 2.4 / 4.7 s** |
 
@@ -204,7 +214,8 @@ bytecode to its Encaps, plus native SHA-256 over about 2.2 KB for the KDF; PREPA
 lets the ME take that time while idle. Moving the V2-only helpers into `Sec` and computing the
 shuffled NTT's layer size from the layer index (instead of a `log2` call) later took V2
 from 2,387,368 to 2,383,297 units; V1 is unchanged. The code review (Keccak position kept in a
-local, sponge state in RAM) then took V1 from 2,246,301 to 2,233,543 units and V2 to 2,370,550.
+local, sponge state in RAM) then took V1 from 2,246,301 to 2,233,543 units and V2 to 2,370,550. The one-shot crypto
+objects (native calls, not counted as bytecodes) leave them at 2,233,633 and 2,370,684.
 
 - **Weights, in simple bytecodes** (assumed): local and short operations 1, `int` operations 2,
   multiply 3, array access 3, field access 2, invoke 10, return 3. The 0.5 to 2 M/s speed is
@@ -236,8 +247,8 @@ local, sponge state in RAM) then took V1 from 2,246,301 to 2,233,543 units and V
   82,400 in V1, an inverse NTT 101,000 against 89,700. The inline checksums (FI-06) cost about
   7,400 units per row, and the shuffled CBD 21,000 units in all.
 - **Code size** grew to 12,720 B (V1) and 15,106 B (V2) of loaded code, mostly the unrolled
-  Keccak round (6,572 B). RAM did not grow. With PQ-SUCI, the cleanup and the code review it is now
-  14,550 B and 17,055 B.
+  Keccak round (6,572 B). RAM did not grow. With PQ-SUCI, the cleanup, the code review and the one-shot
+  crypto objects it is now 14,698 B and 17,272 B.
 - **Not included:**
   - the APDU transfer: GET_CT returns 1,088 B, which takes about 0.1 s at 115 kbit/s
     (contact T=1) and about 1.2 s at 9,600 bit/s;

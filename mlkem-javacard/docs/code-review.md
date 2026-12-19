@@ -78,7 +78,27 @@ All figures come from the same build tasks as before (`gradle check cap stack ti
 | Tests per build (skipped V1 / V2) | 103 (29 / 4) | 107 (29 / 4) | +4 |
 | Card line coverage, merged | 1,614 / 1,637 (98.6 %) | 1,634 / 1,659 (98.5 %) |  |
 
-The code grew mainly from the single exception handler in V1 and the load-order checks. V2 grew less because it already had the handler. The two new lines that no test runs are the install refusal when RAM is short (jCardSim always reports enough RAM) and the generic runtime-exception branch.
+The code grew mainly from the single exception handler in V1 and the load-order checks. V2 grew less because it already had the handler. The two new lines that no test runs are the install refusal when RAM is short (jCardSim always reports enough RAM) and the generic runtime-exception branch. These figures are those of the review; the follow-up below gives the current ones.
+
+## Follow-up: no NVM writes during a session
+
+An audit after the review looked for NVM writes during ENCAPS and GET IDENTITY. The applet wrote no persistent array or field, but it ran its crypto on objects from `getInstance`: a persistent Cipher, RandomData and, in V1 and V2, a MessageDigest. On many cards such objects keep state in EEPROM or flash, so each session could wear NVM.
+
+**Change.** The session paths now use the Java Card 3.0.5 one-shot objects: `MessageDigest.OneShot` for SHA-256 (the H(K ‖ c) of ENCAPS and the KDF and HMAC of the PQ-SUCI), `Cipher.OneShot` for AES-CBC, `RandomData.OneShot` for m and the V2 masks. Each one is opened, used for one operation and closed in a `finally` block. The KDF and HMAC inputs are made contiguous in the library’s free workspace, so each hash is a single `doFinal`. V1 has no persistent crypto object left. V2 keeps one persistent MessageDigest, used only by COMMIT\_EK and SET\_SUPI to check the issuer HMAC over the 1,184-byte key, which is too long for the workspace.
+
+**Test.** `NvmWriteTest` loads the card classes through a class loader that rewrites their bytecode to report every persistent store, allocation, transaction, key update and call on a persistent crypto object. Two rounds of ENCAPS, GET\_CT, ENCRYPT, PREPARE\_SUCI and three GET IDENTITY + GET RESPONSE chains report none, in both builds. A second test checks that the probe does report the personalisation writes. Injecting a persistent store into SET\_SUPI’s session path, or a persistent key update into Encaps, made the test fail.
+
+**Caveat.** Oracle’s 3.0.5 javadoc was not reachable from the build machine, so the code takes the strictest reading of the one-shot rules: no `update`, one operation per open, one open object per kind. jCardSim 2.2.2 has no one-shot classes; the build adds simulator versions that enforce these rules (`src/simext`).
+
+| Measure | After the review | After the one-shot change |
+| --- | --- | --- |
+| Loaded code V1 / V2 | see above | 14,698 / 17,272 B (V2 +18 %) |
+| CAP file V1 / V2 | see above | 68,739 / 78,756 B |
+| Stack, with frames | see above | about 446 / 450 B |
+| RAM V1 / V2 | 4,018 / 4,182 B | unchanged |
+| Encaps units V1 / V2 | see above | 2,233,633 / 2,370,684 (2.24 / 2.38 s at 1 M/s) |
+| Tests per build (skipped V1 / V2) | 107 (29 / 4) | 109 (29 / 4) |
+| Card line coverage, merged | 1,634 / 1,659 (98.5 %) | 1,653 / 1,678 (98.5 %) |
 
 ## What remains for the real card
 

@@ -10,7 +10,7 @@ This document proposes a **post-quantum SUCI (PQ-SUCI)** that replaces the ECIES
 
 The library already fits this use well: it encapsulates to one fixed peer key, and in a SUCI scheme the peer is always the same home network public key.
 
-**Status, 19 December 2026: implemented in V1 and V2.** Profile PQ-A, the commands below and the host SIDF are in the repository and pass 107 tests in each build (96 when first implemented). The KPIs are now measured (see *Measured KPIs*). Where the build differs from the first proposal, the section says so: 255-byte chunks with GET RESPONSE, no extended length; the SIDF in `src/host` instead of `src/oracle`; the KDF checked against BouncyCastle instead of the TS 33.501 Annex C.4 data.
+**Status, 19 December 2026: implemented in V1 and V2.** Profile PQ-A, the commands below and the host SIDF are in the repository and pass 109 tests in each build (96 when first implemented). The KPIs are now measured (see *Measured KPIs*). Where the build differs from the first proposal, the section says so: 255-byte chunks with GET RESPONSE, no extended length; the SIDF in `src/host` instead of `src/oracle`; the KDF checked against BouncyCastle instead of the TS 33.501 Annex C.4 data.
 
 **In scope**
 
@@ -163,9 +163,9 @@ A short APDU response carries at most 256 bytes, so the SUCI needs more than one
 
 1. Check the state: the HN key is committed and SET\_SUPI is done (V2: also the integrity of the stored data).
 2. `m` ← 32 bytes from the card RNG; `(K, c) ← kem.encaps(m)`. The library writes `c` into its existing 1,088-byte ciphertext buffer.
-3. KDF: `SHA-256(K ‖ 00000001 ‖ c)` and `SHA-256(K ‖ 00000002 ‖ c)` give 64 bytes: AES key, ICB, MAC key. `MessageDigest.ALG_SHA_256` is native, so hashing `c` twice is fast.
-4. Encrypt the MSIN: one AES block of keystream. The applet already has an `ALG_AES_BLOCK_128_CBC_NOPAD` cipher; CBC of one block with a zero IV equals AES-ECB, so `AES(key, ICB)` needs no new Cipher object. XOR the 5 MSIN bytes with the keystream.
-5. MAC: HMAC-SHA-256 over the 5 encrypted bytes, keep 8 bytes. The software HMAC of `Sec.verifyHmac` moves to a shared helper that computes a tag, so V1 and V2 use the same code.
+3. KDF: `SHA-256(K ‖ 00000001 ‖ c)` and `SHA-256(K ‖ 00000002 ‖ c)` give 64 bytes: AES key, ICB, MAC key. `MessageDigest.ALG_SHA_256` is native, so hashing `c` twice is fast. Each hash is one doFinal on a one-shot digest (MessageDigest.OneShot, Java Card 3.0.5) over K ‖ counter ‖ c, copied into the library’s free 1,152-byte r̂ workspace, so no hash state goes to NVM.
+4. Encrypt the MSIN: one AES block of keystream. The applet uses ENCRYPT’s `ALG_AES_BLOCK_128_CBC_NOPAD` cipher; CBC of one block with a zero IV equals AES-ECB, so `AES(key, ICB)` needs no other algorithm. The card opens it as a one-shot cipher (Cipher.OneShot) for that one block and closes it. XOR the 5 MSIN bytes with the keystream.
+5. MAC: HMAC-SHA-256 over the 5 encrypted bytes, keep 8 bytes. The software HMAC of `Sec.verifyHmac` becomes a shared helper, Hmac.compute, so V1 and V2 use the same code. It hashes pad ‖ message with one doFinal per hash, in the r̂ workspace. The V2 personalisation check over the 1,184-byte ek keeps a multi-part HMAC in Sec.
 6. Wipe `m`, `K`, the 64 derived bytes and the keystream.
 7. Mark the SUCI ready: header (8 B) ‖ `c` ‖ encrypted MSIN ‖ tag.
 
@@ -303,7 +303,7 @@ The SUCI adds only 2,533 units (V1) and 2,873 units (V2) of bytecode to the Enca
 
 The RAM stays well inside the “current RAM + 10 %” budget used for the earlier optimisations, and V1 stays under its 4 KB target (4,010 B). The stack grows by about 52 B because the SUCI builder adds two call levels above Encaps. The code is inside the estimate. The card time is dominated by Encaps, which is why precomputation matters: with PREPARE\_SUCI sent while the ME is idle, the ME only waits for five APDU exchanges.
 
-**After the code cleanup.** The table records PQ-SUCI as first measured. A later cleanup moved V2’s debug code (derandomised m, K export) into a V1-only class left out of the V2 CAP, and removed dead helpers. The review against the coding guidelines then added named constants, one error handler for both builds, in-order key loading and an install-time RAM check, and moved the Keccak sponge variables into RAM. The loaded code is now **14,550 B for V1 and 17,055 B for V2**; RAM is 4,018 B and 4,182 B, the stack about 444 B and 448 B. ENCAPS takes 2,233,543 units in V1 and at most 2,370,550 in V2; GET IDENTITY with computation about 2,236,133 and 2,374,121. V2 costs 6.1 % more than V1, and NVM is unchanged.
+**After the code cleanup.** The table records PQ-SUCI as first measured. A later cleanup moved V2’s debug code (derandomised m, K export) into a V1-only class left out of the V2 CAP, and removed dead helpers. The review against the coding guidelines then added named constants, one error handler for both builds, in-order key loading and an install-time RAM check, and moved the Keccak sponge variables into RAM. The loaded code is now **14,698 B for V1 and 17,272 B for V2**; RAM is 4,018 B and 4,182 B, the stack about 446 B and 450 B. ENCAPS takes 2,233,633 units in V1 and at most 2,370,684 in V2; GET IDENTITY with computation about 2,236,331 and 2,374,457. V2 costs 6.1 % more than V1, and NVM is unchanged. These figures include the move to one-shot crypto objects: building and sending a SUCI writes no NVM, which NvmWriteTest checks store by store.
 
 ## Standards alignment and open points
 

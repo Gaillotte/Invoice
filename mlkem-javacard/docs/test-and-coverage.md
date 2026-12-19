@@ -8,13 +8,13 @@ This document describes the test suite of the ML-KEM-768 Java Card project and m
 
 |  | V1 | V2 |
 | --- | --- | --- |
-| JUnit tests run | 107 (29 skipped: V2-only and profiling) | 107 (4 skipped: V1-only and profiling) |
+| JUnit tests run | 109 (29 skipped: V2-only and profiling) | 109 (4 skipped: V1-only and profiling) |
 | Failures | 0 | 0 |
-| Card lines executed (exact) | 1,361 / 1,376 (98.9 %) | 1,609 / 1,632 (98.6 %) |
-| Card bytecode instructions executed | 8,857 / 8,888 (99.7 %) | 10,501 / 10,540 (99.6 %) |
-| Branch outcomes seen (both ways of each `if`) | 255 / 280 (91.1 %) | 333 / 372 (89.5 %) |
+| Card lines executed (exact) | 1,374 / 1,389 (98.9 %) | 1,628 / 1,651 (98.6 %) |
+| Card bytecode instructions executed | 8,882 / 8,935 (99.4 %) | 10,551 / 10,612 (99.4 %) |
+| Branch outcomes seen (both ways of each `if`) | 256 / 282 (90.8 %) | 334 / 374 (89.3 %) |
 
-Merged over both builds, **1,634 of the 1,659 card source lines run (98.5 %)**. The 25 lines that never run fall into five groups, and no command can reach any of them:
+Merged over both builds, **1,653 of the 1,678 card source lines run (98.5 %)**. The 25 lines that never run fall into five groups, and no command can reach any of them:
 
 - private constructors;
 - code javac emits after a call that always throws;
@@ -40,13 +40,13 @@ The analysis also found code that a build carried but could never run, and that 
 
 The cleanup saved 164 B of loaded code in V1 and 144 B in V2, and 4,071 units of V2 Encaps time. All figures in this report are measured after the cleanup and, where the section says so, after the code review. See *Uncovered code analysis*.
 
-The review of the card code against the coding guidelines (see the code review report) then added four tests: `AppletTest.keyPartsMustArriveInOrder`, `AppletTest.perCommandStateIsTransient`, and two power-cut tests in a new class, `TearingTest`. It also added two lines no test can run: the install-time RAM refusal, and the catch-all handler, which both builds now share. The figures in *Coverage results* are measured after the review.
+The review of the card code against the coding guidelines (see the code review report) then added four tests: `AppletTest.keyPartsMustArriveInOrder`, `AppletTest.perCommandStateIsTransient`, and two power-cut tests in a new class, `TearingTest`. It also added two lines no test can run: the install-time RAM refusal, and the catch-all handler, which both builds now share. The figures in *Coverage results* are measured after the review. The move to Java Card 3.0.5 one-shot crypto objects then added NvmWriteTest (2 tests): the session commands write no NVM. It moved the figures slightly; Coverage results gives them as they stand.
 
 Run everything with `gradle coverage`. It writes `build/reports/coverage/coverage-summary.txt`, a CSV, and JaCoCo HTML reports with the source coloured line by line.
 
 ## Test environment
 
-**Simulator.** The card code runs in jCardSim 2.2.2, a Java Card 3.0.5 simulator, inside JUnit 5. `CardSim` installs the applet with the GlobalPlatform install parameters a real card would pass (instance AID, privileges, C9 application data). It then drives the applet with raw APDUs, exactly as a host would. Library-level tests call `MLKEM768`, `Poly`, `Keccak` and the other classes directly.
+**Simulator.** The card code runs in jCardSim 2.2.2 inside JUnit 5. jCardSim 2.2.2 implements the Java Card 2.2.2 API, so the build adds the three 3.0.5 one-shot classes the card code uses (MessageDigest.OneShot, Cipher.OneShot, RandomData.OneShot, in src/simext) to an unsigned copy of its jar. They are stricter than the specification: one open object of a kind, one operation per open, no update. `CardSim` installs the applet with the GlobalPlatform install parameters a real card would pass (instance AID, privileges, C9 application data). It then drives the applet with raw APDUs, exactly as a host would. Library-level tests call `MLKEM768`, `Poly`, `Keccak` and the other classes directly.
 
 **Oracles.** Every cryptographic result is checked against an independent implementation:
 
@@ -57,7 +57,7 @@ Run everything with `gradle coverage`. It writes `build/reports/coverage/coverag
 
 **Two builds.** Each test class runs twice: `testV1` (src/main + src/v1) and `testV2` (src/main + src/v2). Tests that only make sense in one build are guarded by `assumeTrue(TestSupport.hardened())` or `assumeFalse(...)` and show as skipped in the other build. `TestSupport.version()` reads `Config.VERSION`, so the same test code serves both builds.
 
-**What is not simulated.** jCardSim does not model the timing, power or electromagnetic leakage of a real chip, or its NVM write limits. Physical fault injection is simulated by changing the applet’s fields between commands (reflection) or by giving the library a corrupted state.
+**What is not simulated.** jCardSim does not model the timing, power or electromagnetic leakage of a real chip, or its NVM write limits. Whether a command writes NVM at all is checked: NvmWriteTest rewrites the card bytecode to report every persistent write. Physical fault injection is simulated by changing the applet’s fields between commands (reflection) or by giving the library a corrupted state.
 
 **How to run.**
 
@@ -71,7 +71,7 @@ Run everything with `gradle coverage`. It writes `build/reports/coverage/coverag
 
 ## Test catalogue
 
-The suite has 11 test classes in `src/test/java/org/pqc/mlkem`. Two more classes, `CardSim` and `TestSupport`, are harness code. Build column: **both** = runs in V1 and V2; **V1** / **V2** = skipped in the other build.
+The suite has 12 test classes in `src/test/java/org/pqc/mlkem`. Two classes, `CardSim` and `TestSupport`, are harness code, as are NvmLoader and NvmProbe (package org.pqc.nvm), which NvmWriteTest uses. Build column: **both** = runs in V1 and V2; **V1** / **V2** = skipped in the other build.
 
 ### Primitives and arithmetic
 
@@ -160,6 +160,8 @@ The suite has 11 test classes in `src/test/java/org/pqc/mlkem`. Two more classes
 | HostFlowTest.v2PersoWithTheWrongIssuerKeyIsRefused | Personalisation with a wrong issuer key fails | V2 |
 | HostFlowTest.suciPersoThenCheck | Host SUCI personalisation, then `SuciCheck` deconceals | both |
 | RamUsageTest.measureAndReport | RAM, transient and persistent memory, measured after Encaps and two GET IDENTITY | both |
+| NvmWriteTest.sessionCommandsWriteNoNvm | Two rounds of ENCAPS, GET\_CT, ENCRYPT, PREPARE\_SUCI, a reselect and three GET IDENTITY + GET RESPONSE chains (prepared, built on the spot, Le = 0x80) on an ASM-rewritten copy of the applet: no store, allocation, transaction, key update or persistent crypto call reaches NVM; every one-shot object is closed after each command, and the crypto ran on one-shot objects | both |
+| NvmWriteTest.probeSeesThePersonalisationWrites | The probe does see NVM writes: COMMIT\_EK and SET\_SUPI report their array copies, field stores and transactions (V2 also its persistent HMAC digest) | both |
 | EncapsTimeTest.countEncapsBytecodes | Bytecode counts for the profile (runs only in `gradle time`) | profiling |
 
 ## Coverage method
@@ -207,7 +209,7 @@ The tasks `profileCoverageV1` / `profileCoverageV2` run the whole suite under th
 
 ## Coverage results
 
-All figures in this section are from the final suite and code (after the cleanup and the code review, 107 tests per build), with `ApduErrorTest` included.
+All figures in this section are from the final suite and code (after the cleanup, the code review and the move to one-shot crypto objects, 109 tests per build), with `ApduErrorTest` included.
 
 *Chart: Every card file runs at least 90 % of its lines; only V2's Sec.java is lower (build/reports/coverage/coverage-summary.txt, section 2 · exact counts, 103 tests per build · Config.java (1 line, a private constructor) left out)*
 
@@ -218,21 +220,21 @@ The lowest bar is `Sec.java`, the V2 countermeasure helpers, and it is low by de
 | Class | V1 lines | V1 branch outcomes | V2 lines | V2 branch outcomes |
 | --- | --- | --- | --- | --- |
 | Codec | 37/38 | 6/6 | 37/38 | 6/6 |
-| Hmac | 13/14 | 2/2 | 13/14 | 2/2 |
+| Hmac | 18/19 | 3/4 | 18/19 | 3/4 |
 | Keccak | 700/700 | 18/18 | 700/700 | 18/18 |
-| MLKEM768 | 184/184 | 42/42 | 249/249 | 51/52 |
-| MLKEMApplet | 219/227 | 97/114 | 255/262 | 112/134 |
+| MLKEM768 | 189/189 | 42/42 | 254/254 | 51/52 |
+| MLKEMApplet | 220/228 | 97/114 | 256/263 | 112/134 |
 | Poly | 55/56 | 24/24 | 131/132 | 48/48 |
 | Sampler | 46/47 | 18/18 | 50/51 | 18/18 |
-| Suci | 97/98 | 44/52 | 120/122 | 49/58 |
-| Sec | – (stand-in) | – | 54/63 | 29/36 |
+| Suci | 99/100 | 44/52 | 122/124 | 49/58 |
+| Sec | – (stand-in) | – | 60/69 | 29/36 |
 | Debug | 10/11 | 4/4 | – (stand-in) | – |
 | Config | 0/1 | – | 0/1 | – |
-| **Total** | **1,361/1,376 (98.9 %)** | **255/280 (91.1 %)** | **1,609/1,632 (98.6 %)** | **333/372 (89.5 %)** |
+| **Total** | **1,374/1,389 (98.9 %)** | **256/282 (90.8 %)** | **1,628/1,651 (98.6 %)** | **334/374 (89.3 %)** |
 
-Methods executed: V1 67/73, V2 76/82. Every method not run is a private constructor. Each build now compiles only code it can call: V1 carries no V2-only helper, and V2 carries no debug method.
+Methods executed: V1 69/75, V2 78/84. Every method not run is a private constructor. Each build now compiles only code it can call: V1 carries no V2-only helper, and V2 carries no debug method.
 
-The per-build line figures differ from the merged one because some lines in each build’s bytecode only run in the other build. The chart counts 1,658 lines because it leaves out `Config.java`’s one line, a private constructor. With that line, the merged figure is 1,634/1,659 (98.5 %).
+The per-build line figures differ from the merged one because some lines in each build’s bytecode only run in the other build. The chart counts 1,677 lines because it leaves out `Config.java`’s one line, a private constructor. With that line, the merged figure is 1,653/1,678 (98.5 %).
 
 ### Effect of the coverage analysis on the suite
 
@@ -244,16 +246,16 @@ The per-build line figures differ from the merged one because some lines in each
 | MLKEMApplet lines, merged | 257/275 (93.5 %) | 269/275 (97.8 %) | 261/267 (97.8 %) |
 | Keccak lines | 691/693 | 693/693 | 693/693 |
 
-After the code review (107 tests per build): card lines merged 1,634/1,659 (98.5 %), V1 branch outcomes 255/280 (91.1 %), V2 333/372 (89.5 %), `MLKEMApplet` lines merged 270/278 (97.1 %), Keccak 700/700. The applet lost 0.7 points because the review added two lines no test can reach (the install-time RAM refusal and the shared catch-all handler); the Keccak lines grew with the sponge variables moved into its state array.
+After the code review (107 tests per build): card lines merged 1,634/1,659 (98.5 %), V1 branch outcomes 255/280 (91.1 %), V2 333/372 (89.5 %), `MLKEMApplet` lines merged 270/278 (97.1 %), Keccak 700/700. The applet lost 0.7 points because the review added two lines no test can reach (the install-time RAM refusal and the shared catch-all handler); the Keccak lines grew with the sponge variables moved into its state array. After the move to one-shot crypto objects (109 tests per build): card lines merged 1,653/1,678 (98.5 %), V1 branch outcomes 256/282 (90.8 %), V2 334/374 (89.3 %), MLKEMApplet lines merged 271/279 (97.1 %). Hmac gained five lines (the one-shot SHA-256 helper and the contiguous HMAC input) and one condition the tests see only one way: the wipe length for a message longer than 32 bytes.
 
 ### JaCoCo cross-check
 
 |  | JaCoCo lines | JaCoCo branches | Exact lines |
 | --- | --- | --- | --- |
-| V1 | 1,331/1,373 (96.9 %) | 268/295 (90.8 %) | 1,361/1,376 (98.9 %) |
-| V2 | 1,574/1,629 (96.6 %) | 347/387 (89.7 %) | 1,609/1,632 (98.6 %) |
+| V1 | 1,340/1,382 (97.0 %) | 269/297 (90.6 %) | 1,374/1,389 (98.9 %) |
+| V2 | 1,589/1,644 (96.7 %) | 348/389 (89.5 %) | 1,628/1,651 (98.6 %) |
 
-The two tools agree within 2 points on lines. The difference is the throwing lines that JaCoCo cannot see, as the method section explains. The line totals differ by three because the tools attribute a few lines differently (javac’s synthetic code after a throw, `switch` tables). Branch percentages match although the totals differ, because JaCoCo also counts each `switch` case as a branch.
+The two tools agree within 2 points on lines. The difference is the throwing lines that JaCoCo cannot see, as the method section explains. The line totals differ by seven because the tools attribute a few lines differently (javac’s synthetic code after a throw, `switch` tables, the copies javac makes of each finally block). Branch percentages match although the totals differ, because JaCoCo also counts each `switch` case as a branch.
 
 ### Host code (JaCoCo)
 
@@ -276,17 +278,17 @@ The full list, with source text, is section 5 of `coverage-summary.txt`. The 25 
 
 | Group | Lines | Where | Reachable? | Action |
 | --- | --- | --- | --- | --- |
-| Private constructors | 7 | Codec 12, Config 19, Hmac 17, Poly 41, Sampler 6, Sec 41 (V2), Debug 17 (V1) | No: they only stop instantiation | None |
-| Code after a call that always throws | 7 | MLKEMApplet 234, 280, 309 (V1), 326, 503; Sec 45; Suci 298 | No: javac emits a `return`, `break` or closing `}` after `getIdentity`, `suci.send` or `ISOException.throwIt`, which never return there | None |
-| Fault-only second checks (V2) | 8 | Sec 53, 60, 63, 70, 73, 123, 144; Suci 207 | Only by a physical fault that skips the first check, or by one that zeroes the AES keystream (Suci 207) | Laser or glitch campaign at the lab; not reachable in software |
-| Catch-all handler (both builds since the code review) | 2 | MLKEMApplet 207–208 | Only if the runtime throws something other than `ISOException`, for example on a corrupted array index | Could be reached by a fault-injection test that corrupts an index; low value |
-| Install-time RAM refusal | 1 | MLKEMApplet 119 | Only on a card with less free transient RAM than the applet allocates | Check on the target card with getAvailableMemory |
+| Private constructors | 7 | Codec 12, Config 19, Hmac 25, Poly 41, Sampler 6, Sec 41 (V2), Debug 17 (V1) | No: they only stop instantiation | None |
+| Code after a call that always throws | 7 | MLKEMApplet 231, 277, 306 (V1), 323, 500; Sec 45; Suci 308 | No: javac emits a `return`, `break` or closing `}` after `getIdentity`, `suci.send` or `ISOException.throwIt`, which never return there | None |
+| Fault-only second checks (V2) | 8 | Sec 53, 60, 63, 70, 73, 123, 152; Suci 223 | Only by a physical fault that skips the first check, or by one that zeroes the AES keystream (Suci 223) | Laser or glitch campaign at the lab; not reachable in software |
+| Catch-all handler (both builds since the code review) | 2 | MLKEMApplet 204–205 | Only if the runtime throws something other than `ISOException`, for example on a corrupted array index | Could be reached by a fault-injection test that corrupts an index; low value |
+| Install-time RAM refusal | 1 | MLKEMApplet 117 | Only on a card with less free transient RAM than the applet allocates | Check on the target card with getAvailableMemory |
 
-**One-sided conditions.** 34 executed lines hold a condition that the tests only ever saw go one way. Nearly all are compound checks such as `P1 != 0 || P2 != 0` or `len != lc || len == 0 || off < 0 || …`. The tests make one sub-condition true (usually the first) and never the later ones alone, so the later sub-conditions have no test of their own. The others are:
+**One-sided conditions.** 35 executed lines hold a condition that the tests only ever saw go one way. Nearly all are compound checks such as `P1 != 0 || P2 != 0` or `len != lc || len == 0 || off < 0 || …`. The tests make one sub-condition true (usually the first) and never the later ones alone, so the later sub-conditions have no test of their own. The others are:
 
 - V2 double checks, whose second test is fault-only, as above;
 - `Suci.send`’s segment arithmetic, where the header always fits in the first segment;
-- `MLKEM768`’s `rnd != null`, which is always true in V2.
+- `MLKEM768`’s `rnd != null`, which is always true in V2; and Hmac.compute’s wipe length, where the message (5 bytes) is never longer than a hash.
 
 None of these hides a reachable line. The risk is that a later edit to one sub-condition goes unnoticed. If a lab asks for full condition coverage, the fix is a table-driven test that makes each sub-condition true on its own.
 
