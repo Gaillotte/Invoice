@@ -61,6 +61,7 @@ class RamUsageTest {
 
         // a full session allocates no further transient memory [LG-13]
         assertEquals(0x9000, card.register(TestSupport.hex(TestSupport.oracleKeyPair()[0])));
+        assertEquals(0x9000, SuciTest.setSupi(card, SuciTest.SUPI));
         if (TestSupport.hardened()) {
             assertEquals(0x9000, card.send(MLKEMApplet.INS_LOCK, 0, 0, null, -1).sw());
         }
@@ -68,6 +69,9 @@ class RamUsageTest {
             assertEquals(0x9000, card.send(MLKEMApplet.INS_ENCAPS, 0, 0, null, -1).sw());
             card.getCt();
             assertEquals(0x9000, card.send(MLKEMApplet.INS_ENCRYPT, 0, 0, new byte[32], 0).sw());
+        }
+        for (int i = 0; i < 2; i++) {
+            assertEquals(1109, SuciTest.getIdentity(card).length);     // PQ-SUCI, GET IDENTITY
         }
         // the applet holds exactly the same arrays and keys as after install: nothing was
         // allocated or replaced. (jCardSim itself allocates APDU buffers and key internals
@@ -107,7 +111,7 @@ class RamUsageTest {
         r.append(String.format("Transient RAM, inside jCardSim crypto objects %d B (platform-specific)%n", platform));
         r.append(String.format("NVM data, arrays                %6d B%n", nvm));
         r.append(String.format("NVM data, key data              %6d B%n", nvmKeys));
-        r.append("\nAfter 3 Encaps sessions: no further transient allocation.\n");
+        r.append("\nAfter 3 Encaps sessions and 2 GET IDENTITY: no further transient allocation.\n");
         r.append("Not included: Java Card stack, APDU buffer, per-object platform headers.\n");
         System.out.print(r);
         Path out = Path.of("build", "reports", "ram", "ram-v" + v + ".txt");

@@ -29,6 +29,11 @@ public final class MlkemCard {
     private static final int INS_GET_CT = 0x22;
     private static final int INS_ENCRYPT = 0x30;
     private static final int INS_GET_INFO = 0x40;
+    private static final int INS_SET_SUPI = 0x16;
+    private static final int INS_GET_IDENTITY = 0x78;
+    private static final int INS_PREPARE_SUCI = 0x7A;
+    private static final int INS_GET_RESPONSE = 0xC0;
+    private static final int ID_SUCI = 0x01;
     private static final int CHUNK = 200;
 
     /** Status word and response data of one command. */
@@ -113,6 +118,11 @@ public final class MlkemCard {
      * HMAC-SHA-256(issuerKey, ek); pass null for V1. With lock, V2 then locks the key for good.
      */
     public void personalise(byte[] ek, byte[] issuerKey, boolean lock) throws Exception {
+        personalise(ek, issuerKey, null, lock);
+    }
+
+    /** As above, and stores the SUPI record (if not null) before the optional LOCK. */
+    public void personalise(byte[] ek, byte[] issuerKey, byte[] supi, boolean lock) throws Exception {
         if (ek.length != EK_LEN) {
             throw new IllegalArgumentException("ek must be " + EK_LEN + " bytes, not " + ek.length);
         }
@@ -122,6 +132,9 @@ public final class MlkemCard {
         }
         byte[] mac = issuerKey == null ? null : hmac(issuerKey, ek);
         expect(send(INS_COMMIT_EK, 0, 0, mac, -1), "COMMIT_EK");
+        if (supi != null) {
+            setSupi(supi, issuerKey);
+        }
         if (lock) {
             expect(send(INS_LOCK, 0, 0, null, -1), "LOCK");
         }
@@ -140,6 +153,48 @@ public final class MlkemCard {
             ct.write(r.data, 0, r.data.length);
         }
         return ct.toByteArray();
+    }
+
+    /**
+     * SET_SUPI: the 12-byte record of {@link Suci#encodeSupi}. On V2 it carries
+     * HMAC-SHA-256(issuerKey, record) and must come before LOCK; pass null for V1.
+     */
+    public void setSupi(byte[] supi, byte[] issuerKey) throws Exception {
+        if (supi.length != Suci.SUPI_LEN) {
+            throw new IllegalArgumentException("SUPI record must be 12 bytes");
+        }
+        byte[] data = supi;
+        if (issuerKey != null) {
+            data = Arrays.copyOf(supi, supi.length + 32);
+            System.arraycopy(hmac(issuerKey, supi), 0, data, supi.length, 32);
+        }
+        expect(send(INS_SET_SUPI, 0, 0, data, -1), "SET_SUPI");
+    }
+
+    /** PREPARE_SUCI: the card computes the next SUCI now, ahead of GET IDENTITY. */
+    public void prepareSuci() throws Exception {
+        expect(send(INS_PREPARE_SUCI, 0, 0, null, -1), "PREPARE_SUCI");
+    }
+
+    /**
+     * GET IDENTITY (SUCI) with Le = 00, then GET RESPONSE (CLA 00) while the card answers 61xx.
+     * Returns the 1,109-byte SUCI.
+     */
+    public byte[] getIdentity() throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Response r = send(INS_GET_IDENTITY, 0, ID_SUCI, null, 0);
+        int n = 0;
+        while ((r.sw & 0xFF00) == 0x6100) {
+            out.write(r.data, 0, r.data.length);
+            if (++n > 16) {
+                throw new IllegalStateException("GET RESPONSE does not end");
+            }
+            int le = r.sw & 0xFF;
+            r = new Response(io.transmit(new byte[] { 0, (byte) INS_GET_RESPONSE, 0, 0, (byte) le }));
+        }
+        expect(r, n == 0 ? "GET IDENTITY" : "GET RESPONSE");
+        out.write(r.data, 0, r.data.length);
+        return out.toByteArray();
     }
 
     /** ENCRYPT: AES-128-CBC under the session key the card derived from K. */
@@ -182,7 +237,7 @@ public final class MlkemCard {
         private static String explain(int sw) {
             switch (sw) {
                 case 0x6982: return " (issuer MAC refused)";
-                case 0x6985: return " (wrong life-cycle state)";
+                case 0x6985: return " (wrong life-cycle state, or no SUPI / SUCI)";
                 case 0x6A80: return " (ek rejected)";
                 case 0x6A82: return " (applet not found)";
                 case 0x6D00: return " (command not in this build)";

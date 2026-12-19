@@ -18,8 +18,16 @@ import org.pqc.oracle.MlKemOracle;
  * mlkem-host [--reader R] perso --ek FILE [--lock]   register the peer key
  * mlkem-host [--reader R] encaps                 one Encaps; prints c in hex
  * mlkem-host [--reader R] check --dk FILE [--runs N] Encaps on the card, Decaps on the host
+ *
+ * PQ-SUCI (SUPI options: --mcc 001 --mnc 01 --msin 0123456789 [--ri 0] [--key-id 1]):
+ * mlkem-host [--reader R] perso --ek FILE SUPI-OPTIONS [--lock]  peer key and SUPI together
+ * mlkem-host [--reader R] suci-perso SUPI-OPTIONS          SET_SUPI only (V2: before LOCK)
+ * mlkem-host [--reader R] get-identity                     GET IDENTITY: prints the SUCI in hex
+ * mlkem-host [--reader R] suci-check --dk FILE [--imsi D] [--runs N]  GET IDENTITY + SIDF
+ * mlkem-host deconceal --dk FILE --suci HEX|FILE           SIDF only, no card
  * </pre>
- * V2 needs the issuer key for perso: MLKEM_ISSUER_KEY (64 hex digits) or --issuer-key-file FILE.
+ * V2 needs the issuer key for perso and suci-perso: MLKEM_ISSUER_KEY (64 hex digits) or
+ * --issuer-key-file FILE.
  */
 public final class HostCli {
 
@@ -64,6 +72,13 @@ public final class HostCli {
             System.out.println("Wrote " + ek + " (public) and " + dk + " (private: keep it on the peer)");
             return 0;
         }
+        if (cmd.equals("deconceal")) {
+            byte[] dk = readHex(require(option(args, "--dk"), "--dk FILE"));
+            String s = require(option(args, "--suci"), "--suci HEX|FILE");
+            byte[] suci = Files.exists(Path.of(s)) ? readHex(s) : MlkemCard.hex(s);
+            System.out.println(Suci.deconceal(suci, decaps(dk)));
+            return 0;
+        }
         try (Transport io = new PcscTransport(reader)) {
             MlkemCard card = new MlkemCard(io);
             card.select();
@@ -74,14 +89,32 @@ public final class HostCli {
                 case "perso": {
                     byte[] ek = readHex(require(option(args, "--ek"), "--ek FILE"));
                     boolean lock = args.remove("--lock");
+                    byte[] supi = args.contains("--msin") ? supi(args) : null;
                     MlkemCard.Info info = card.info();
                     byte[] issuerKey = null;
                     if (info.version == 2) {
                         issuerKey = issuerKey(option(args, "--issuer-key-file"));
                     }
-                    card.personalise(ek, issuerKey, lock);
-                    System.out.println("Registered the peer key" + (lock ? " and locked it" : "") + ": "
-                            + card.info());
+                    card.personalise(ek, issuerKey, supi, lock);
+                    System.out.println("Registered the peer key" + (supi != null ? " and the SUPI" : "")
+                            + (lock ? ", locked" : "") + ": " + card.info());
+                    return 0;
+                }
+                case "suci-perso": {
+                    byte[] supi = supi(args);
+                    byte[] issuerKey = card.info().version == 2 ? issuerKey(option(args, "--issuer-key-file")) : null;
+                    card.setSupi(supi, issuerKey);
+                    System.out.println("Stored the SUPI record " + MlkemCard.hex(supi));
+                    return 0;
+                }
+                case "get-identity":
+                    System.out.println(MlkemCard.hex(card.getIdentity()));
+                    return 0;
+                case "suci-check": {
+                    byte[] dk = readHex(require(option(args, "--dk"), "--dk FILE"));
+                    String runs = option(args, "--runs");
+                    System.out.println(SuciCheck.run(card, option(args, "--imsi"),
+                            runs == null ? 5 : Integer.parseInt(runs), decaps(dk)));
                     return 0;
                 }
                 case "encaps":
@@ -100,6 +133,19 @@ public final class HostCli {
                     return 1;
             }
         }
+    }
+
+    /** The home network's Decaps: c -> K, with BouncyCastle. */
+    private static java.util.function.Function<byte[], byte[]> decaps(byte[] dk) {
+        return c -> MlkemCard.hex(MlKemOracle.decaps(MlkemCard.hex(dk), MlkemCard.hex(c)));
+    }
+
+    private static byte[] supi(List<String> args) {
+        String ri = option(args, "--ri");
+        String keyId = option(args, "--key-id");
+        return Suci.encodeSupi(require(option(args, "--mcc"), "--mcc"), require(option(args, "--mnc"), "--mnc"),
+                require(option(args, "--msin"), "--msin"), ri == null ? "0" : ri,
+                keyId == null ? 1 : Integer.parseInt(keyId));
     }
 
     private static byte[] issuerKey(String file) throws Exception {
@@ -143,6 +189,12 @@ public final class HostCli {
                 "       mlkem-host [--reader NAME] perso --ek FILE [--lock] [--issuer-key-file FILE]",
                 "       mlkem-host [--reader NAME] encaps",
                 "       mlkem-host [--reader NAME] check --dk FILE [--runs N]",
-                "V2 perso reads the issuer key from MLKEM_ISSUER_KEY or --issuer-key-file."));
+                "       mlkem-host [--reader NAME] perso --ek FILE SUPI [--lock]",
+                "       mlkem-host [--reader NAME] suci-perso SUPI",
+                "       mlkem-host [--reader NAME] get-identity",
+                "       mlkem-host [--reader NAME] suci-check --dk FILE [--imsi DIGITS] [--runs N]",
+                "       mlkem-host deconceal --dk FILE --suci HEX|FILE",
+                "SUPI = --mcc 001 --mnc 01 --msin 0123456789 [--ri 0] [--key-id 1]",
+                "V2 perso and suci-perso read the issuer key from MLKEM_ISSUER_KEY or --issuer-key-file."));
     }
 }

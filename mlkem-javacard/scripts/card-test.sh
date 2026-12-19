@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # End-to-end test on a real card: install through the ISD, register a fresh peer key,
-# then check Encaps against Decaps on the host.
+# then check Encaps against Decaps on the host, and PQ-SUCI (GET IDENTITY) against the SIDF.
 #
 #   scripts/card-test.sh v1|v2 [--key ISD_HEX] [--reader NAME] [--runs N] [--lock] [--keep]
 #
-# Steps: gradle cap hostJar -> gp-load.sh install -> mlkem-host keygen -> perso -> check -> info
+# Steps: gradle cap hostJar -> gp-load.sh install -> mlkem-host keygen -> perso (peer key and
+# the test SUPI 001-01-0123456789) -> check -> suci-check
 # V2: MLKEM_ISSUER_KEY must hold the issuer key (64 hex digits); with --lock the peer key is
 # locked for good, so the card can no longer be personalised again. Without --keep the applet
 # and package are deleted at the end.
@@ -36,9 +37,11 @@ scripts/gp-load.sh "$version" smoke "${gp_opts[@]}"
 echo "== fresh peer key pair"
 host keygen "$work/peer"
 echo "== personalise"
-host perso --ek "$work/peer.ek.hex" $lock
+host perso --ek "$work/peer.ek.hex" --mcc 001 --mnc 01 --msin 0123456789 $lock
 echo "== Encaps on the card, Decaps on the host"
 host check --dk "$work/peer.dk.hex" --runs "$runs"
+echo "== PQ-SUCI: GET IDENTITY on the card, de-concealment on the host"
+host suci-check --dk "$work/peer.dk.hex" --imsi 001010123456789 --runs "$runs"
 if [ $keep -eq 0 ]; then
     echo "== delete"
     scripts/gp-load.sh "$version" delete "${gp_opts[@]}"

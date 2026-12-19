@@ -26,6 +26,14 @@ import javacardx.crypto.Cipher;
  * 26 GET_K       V1 debug only: returns K
  * 30 ENCRYPT     AES-128-CBC (zero IV) under the session key KDF(K), data = n x 16 B
  * 40 GET_INFO    version, state, attack counter
+ *
+ * PQ-SUCI (profile PQ-A, see {@link Suci}):
+ * 16 SET_SUPI      data = MCC/MNC (3) || RI (2) || MSIN BCD (5) || HN key id || scheme 0x0C;
+ *                  V2: followed by HMAC-SHA-256(issuer key, those 12 bytes), refused after LOCK
+ * 78 GET IDENTITY  P1 = 00, P2 = 01 (SUCI): returns the 1,109-byte SUCI, first part + 61xx
+ * C0 GET RESPONSE  CLA 00 or 80: next part of the SUCI
+ * 7A PREPARE_SUCI  computes the next SUCI ahead of GET IDENTITY
+ * 7C SUCI_DET      V1 debug only: data = m, 32 B; prepares a deterministic SUCI
  * </pre>
  *
  * <p>V2 adds, by catalogue ID: authenticated registration [LG-03, SE-07], a one-way
@@ -46,6 +54,13 @@ public final class MLKEMApplet extends Applet {
     static final byte INS_GET_K = (byte) 0x26;
     static final byte INS_ENCRYPT = (byte) 0x30;
     static final byte INS_GET_INFO = (byte) 0x40;
+    static final byte INS_SET_SUPI = (byte) 0x16;
+    static final byte INS_GET_IDENTITY = (byte) 0x78;
+    static final byte INS_PREPARE_SUCI = (byte) 0x7A;
+    static final byte INS_SUCI_DET = (byte) 0x7C;
+    static final byte INS_GET_RESPONSE = (byte) 0xC0;
+    /** GET IDENTITY P2: identity context SUCI. */
+    static final byte ID_SUCI = (byte) 0x01;
 
     /** Life-cycle states, hardened values [FI-01]. */
     static final short ST_INSTALLED = (short) 0x1E87;
@@ -61,6 +76,7 @@ public final class MLKEMApplet extends Applet {
     private final byte[] ahat;
     private final short[] chk;
     private final MLKEM768 kem;
+    private final Suci suci;
     private short lifeCycle;
     private short attackCount;
     private final AESKey issuerKey;     // V2: 32-byte HMAC key, kept in a Key object [SE-02]
@@ -80,7 +96,9 @@ public final class MLKEMApplet extends Applet {
         chk = Config.HARDENED ? new short[MLKEM768.CHK_LEN] : null;   // V2 matrix checksums
         byte[] hek = new byte[MLKEM768.K_LEN];
 
-        byte[] ct = JCSystem.makeTransientByteArray(MLKEM768.CT_LEN, JCSystem.CLEAR_ON_DESELECT);
+        // clear on reset, not on deselect: a prepared SUCI survives a reselect (deselect() wipes
+        // the ciphertext when no SUCI is waiting)
+        byte[] ct = JCSystem.makeTransientByteArray(MLKEM768.CT_LEN, JCSystem.CLEAR_ON_RESET);
         byte[] rhat = JCSystem.makeTransientByteArray(MLKEM768.RHAT_LEN, JCSystem.CLEAR_ON_DESELECT);
         byte[] blk = JCSystem.makeTransientByteArray(MLKEM768.BLK_LEN, JCSystem.CLEAR_ON_DESELECT);
         byte[] g = JCSystem.makeTransientByteArray(MLKEM768.G_LEN, JCSystem.CLEAR_ON_DESELECT);
@@ -105,6 +123,7 @@ public final class MLKEMApplet extends Applet {
 
         kem = new MLKEM768(ek, hek, ahat, chk, ct, rhat, blk, g, rnd, acc, work, keccak, state,
                 Config.HARDENED ? rng : null);
+        suci = new Suci(kem, sha256, aes, sessionKey, scratch);
 
         if (Config.HARDENED) {
             // install parameters: the 32-byte issuer HMAC key in the application data
@@ -136,7 +155,11 @@ public final class MLKEMApplet extends Applet {
     }
 
     public void deselect() {
-        kem.wipe();
+        if (suci.ready()) {
+            kem.wipeSecrets();      // keep the ciphertext of the waiting SUCI
+        } else {
+            kem.wipe();
+        }
         Util.arrayFillNonAtomic(mk, (short) 0, (short) 64, (byte) 0);
     }
 
@@ -153,8 +176,12 @@ public final class MLKEMApplet extends Applet {
             } catch (RuntimeException e) {
                 sw = ISO7816.SW_UNKNOWN;     // any other failure: one fixed status word [FI-12, LG-14]
             }
+            if ((short) (sw & (short) 0xFF00) == (short) 0x6100) {
+                ISOException.throwIt(sw);     // more SUCI bytes for GET RESPONSE: not an error
+            }
             if (sw != ISO7816.SW_NO_ERROR) {
                 // wipe the session on every error
+                suci.drop();
                 kem.wipe();
                 Util.arrayFillNonAtomic(mk, (short) 0, (short) 64, (byte) 0);
                 Util.arrayFillNonAtomic(scratch, (short) 0, (short) 128, (byte) 0);
@@ -182,10 +209,11 @@ public final class MLKEMApplet extends Applet {
 
     private void dispatch(APDU apdu) {
         byte[] buf = apdu.getBuffer();
-        if (buf[ISO7816.OFFSET_CLA] != CLA) {
+        byte ins = buf[ISO7816.OFFSET_INS];
+        // GET RESPONSE is an interindustry command: CLA 00 as well as 80
+        if (buf[ISO7816.OFFSET_CLA] != CLA && !(ins == INS_GET_RESPONSE && buf[ISO7816.OFFSET_CLA] == 0)) {
             ISOException.throwIt(ISO7816.SW_CLA_NOT_SUPPORTED);
         }
-        byte ins = buf[ISO7816.OFFSET_INS];
         if (Config.HARDENED && lifeCycle == ST_TERMINATED && ins != INS_GET_INFO) {
             ISOException.throwIt(ISO7816.SW_CONDITIONS_NOT_SATISFIED);
         }
@@ -208,6 +236,24 @@ public final class MLKEMApplet extends Applet {
             case INS_GET_INFO:
                 getInfo(apdu);
                 return;
+            case INS_SET_SUPI:
+                setSupi(apdu);
+                return;
+            case INS_GET_IDENTITY:
+                getIdentity(apdu);
+                return;
+            case INS_GET_RESPONSE:
+                getResponse(apdu);
+                return;
+            case INS_PREPARE_SUCI:
+                prepareSuci(apdu, false);
+                return;
+            case INS_SUCI_DET:
+                if (!Config.HARDENED) {
+                    prepareSuci(apdu, true);  // debug command, compiled out of V2 [LG-12]
+                    return;
+                }
+                break;
             case INS_LOCK:
                 if (Config.HARDENED) {
                     if (buf[ISO7816.OFFSET_P1] != 0 || buf[ISO7816.OFFSET_P2] != 0) {
@@ -262,7 +308,7 @@ public final class MLKEMApplet extends Applet {
             lifeCycle = ST_INSTALLED;
             JCSystem.commitTransaction();
             flags[0] = 0;
-            kem.wipe();
+            suci.drop();
         }
         Util.arrayCopy(buf, ISO7816.OFFSET_CDATA, ek, off, len);
     }
@@ -302,21 +348,8 @@ public final class MLKEMApplet extends Applet {
             ISOException.throwIt(ISO7816.SW_CONDITIONS_NOT_SATISFIED);
         }
         flags[0] = 0;
-        if (deterministic) {
-            if (len != MLKEM768.M_LEN) {
-                ISOException.throwIt(ISO7816.SW_WRONG_LENGTH);
-            }
-            Util.arrayCopyNonAtomic(buf, ISO7816.OFFSET_CDATA, mk, (short) 0, MLKEM768.M_LEN);
-        } else {
-            if (len != 0) {
-                ISOException.throwIt(ISO7816.SW_WRONG_LENGTH);
-            }
-            Util.arrayFillNonAtomic(mk, (short) 0, MLKEM768.M_LEN, (byte) 0);
-            rng.generateData(mk, (short) 0, MLKEM768.M_LEN);
-            if (Config.HARDENED) {
-                Sec.checkRandom(mk, (short) 0, MLKEM768.M_LEN);
-            }
-        }
+        suci.drop();                      // the ciphertext buffer is reused: a waiting SUCI is lost
+        drawM(buf, len, deterministic);
 
         kem.encaps(mk, (short) 0, mk, MLKEM768.M_LEN);
 
@@ -332,6 +365,104 @@ public final class MLKEMApplet extends Applet {
         }
         flags[0] = 1;
     }
+
+    /** m into mk[0..31]: from the command data (debug) or from the RNG. */
+    private void drawM(byte[] buf, short len, boolean deterministic) {
+        if (deterministic) {
+            if (len != MLKEM768.M_LEN) {
+                ISOException.throwIt(ISO7816.SW_WRONG_LENGTH);
+            }
+            Util.arrayCopyNonAtomic(buf, ISO7816.OFFSET_CDATA, mk, (short) 0, MLKEM768.M_LEN);
+        } else {
+            if (len != 0) {
+                ISOException.throwIt(ISO7816.SW_WRONG_LENGTH);
+            }
+            Util.arrayFillNonAtomic(mk, (short) 0, MLKEM768.M_LEN, (byte) 0);
+            rng.generateData(mk, (short) 0, MLKEM768.M_LEN);
+            if (Config.HARDENED) {
+                Sec.checkRandom(mk, (short) 0, MLKEM768.M_LEN);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ PQ-SUCI
+
+    private void setSupi(APDU apdu) {
+        byte[] buf = apdu.getBuffer();
+        short len = apdu.setIncomingAndReceive();
+        if (buf[ISO7816.OFFSET_P1] != 0 || buf[ISO7816.OFFSET_P2] != 0) {
+            ISOException.throwIt(ISO7816.SW_INCORRECT_P1P2);
+        }
+        short want = Config.HARDENED ? (short) (Suci.SUPI_LEN + HMAC_LEN) : Suci.SUPI_LEN;
+        if (len != want || (short) (buf[ISO7816.OFFSET_LC] & 0xFF) != want) {
+            ISOException.throwIt(ISO7816.SW_WRONG_LENGTH);
+        }
+        if (Config.HARDENED) {
+            // personalisation only, before LOCK, under the issuer key [LG-03, LG-05]
+            Sec.requireState(lifeCycle, ST_INSTALLED, ST_PERSONALISED);
+            Util.arrayCopyNonAtomic(buf, ISO7816.OFFSET_CDATA, mk, (short) 0, Suci.SUPI_LEN);
+            Sec.verifyHmac(issuerKey, sha256, scratch, mk, Suci.SUPI_LEN, buf,
+                    (short) (ISO7816.OFFSET_CDATA + Suci.SUPI_LEN));
+            Util.arrayFillNonAtomic(mk, (short) 0, Suci.SUPI_LEN, (byte) 0);
+        }
+        flags[0] = 0;
+        suci.setSupi(buf, ISO7816.OFFSET_CDATA);
+    }
+
+    /** A SUCI needs a registered peer key and a SUPI. */
+    private void requireSuci() {
+        if (Config.HARDENED) {
+            Sec.requireState(lifeCycle, ST_PERSONALISED, ST_LOCKED);
+        } else if (lifeCycle != ST_PERSONALISED) {
+            ISOException.throwIt(ISO7816.SW_CONDITIONS_NOT_SATISFIED);
+        }
+        if (!suci.hasSupi()) {
+            ISOException.throwIt(ISO7816.SW_CONDITIONS_NOT_SATISFIED);
+        }
+    }
+
+    private void newSuci(byte[] buf, short len, boolean deterministic) {
+        flags[0] = 0;                     // the Encaps session, if any, ends here
+        suci.drop();
+        drawM(buf, len, deterministic);
+        suci.build(mk);
+    }
+
+    private void prepareSuci(APDU apdu, boolean deterministic) {
+        byte[] buf = apdu.getBuffer();
+        short len = apdu.setIncomingAndReceive();
+        if (buf[ISO7816.OFFSET_P1] != 0 || buf[ISO7816.OFFSET_P2] != 0) {
+            ISOException.throwIt(ISO7816.SW_INCORRECT_P1P2);
+        }
+        requireSuci();
+        newSuci(buf, len, deterministic);
+    }
+
+    private void getIdentity(APDU apdu) {
+        byte[] buf = apdu.getBuffer();
+        // case 2 command: P3 is Le
+        if (buf[ISO7816.OFFSET_P1] != 0 || buf[ISO7816.OFFSET_P2] != ID_SUCI) {
+            ISOException.throwIt(ISO7816.SW_INCORRECT_P1P2);
+        }
+        requireSuci();
+        if (!suci.fresh()) {
+            newSuci(buf, (short) 0, false);   // none prepared, or one partly read: a new one
+        }
+        suci.send(apdu);
+    }
+
+    private void getResponse(APDU apdu) {
+        byte[] buf = apdu.getBuffer();
+        if (buf[ISO7816.OFFSET_P1] != 0 || buf[ISO7816.OFFSET_P2] != 0) {
+            ISOException.throwIt(ISO7816.SW_INCORRECT_P1P2);
+        }
+        if (!suci.pending()) {
+            ISOException.throwIt(ISO7816.SW_CONDITIONS_NOT_SATISFIED);
+        }
+        suci.send(apdu);
+    }
+
+    // ------------------------------------------------------------ session
 
     private void getCt(APDU apdu) {
         byte[] buf = apdu.getBuffer();

@@ -72,6 +72,35 @@ class EncapsTimeTest {
             assertEquals(0x9000, r.sw());
             assertArrayEquals(plain, CardSim.hostDecrypt(k, r.data()));
         }
+        // PQ-SUCI: SET_SUPI, then GET IDENTITY (builds the SUCI, sends 255 B) and the four
+        // GET RESPONSE commands that send the rest
+        byte[] supi = SuciTest.SUPI;
+        reset.invoke(null);
+        on.setBoolean(null, true);
+        assertEquals(0x9000, SuciTest.setSupi(card, supi));
+        on.setBoolean(null, false);
+        names.add("setsupi");
+        cols.add(snapshot.invoke(null));
+        for (int run = 1; run <= 3; run++) {
+            reset.invoke(null);
+            on.setBoolean(null, true);
+            CardSim.Resp r = card.send(MLKEMApplet.INS_GET_IDENTITY, 0, MLKEMApplet.ID_SUCI, null, 0);
+            on.setBoolean(null, false);
+            assertEquals(0x6100, r.sw());
+            names.add("getidentity" + run);
+            cols.add(snapshot.invoke(null));
+            reset.invoke(null);
+            on.setBoolean(null, true);
+            while ((r.sw() & 0xFF00) == 0x6100) {
+                r = card.raw(new byte[] { 0, (byte) 0xC0, 0, 0, (byte) r.sw() });
+            }
+            on.setBoolean(null, false);
+            assertEquals(0x9000, r.sw());
+            if (run == 1) {
+                names.add("getresponse");
+                cols.add(snapshot.invoke(null));
+            }
+        }
         // a card class the agent could not instrument would leave its bytecodes uncounted
         assertEquals(List.of(), prof.getField("failed").get(null), "classes not instrumented");
         String out = System.getProperty("prof.out", "build/reports/time/prof-v" + TestSupport.version() + ".tsv");

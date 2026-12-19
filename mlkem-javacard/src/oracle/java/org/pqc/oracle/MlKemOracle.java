@@ -5,10 +5,13 @@ import java.util.HexFormat;
 
 import org.bouncycastle.crypto.AsymmetricCipherKeyPair;
 import org.bouncycastle.crypto.SecretWithEncapsulation;
+import org.bouncycastle.crypto.digests.SHA256Digest;
 import org.bouncycastle.crypto.digests.SHAKEDigest;
+import org.bouncycastle.crypto.generators.KDF2BytesGenerator;
 import org.bouncycastle.crypto.generators.MLKEMKeyPairGenerator;
 import org.bouncycastle.crypto.kems.MLKEMExtractor;
 import org.bouncycastle.crypto.kems.MLKEMGenerator;
+import org.bouncycastle.crypto.params.KDFParameters;
 import org.bouncycastle.crypto.params.MLKEMKeyGenerationParameters;
 import org.bouncycastle.crypto.params.MLKEMParameters;
 import org.bouncycastle.crypto.params.MLKEMPrivateKeyParameters;
@@ -55,6 +58,18 @@ public final class MlKemOracle {
         d.update(in, 0, in.length);
         byte[] out = new byte[outLen];
         d.doFinal(out, 0, outLen);
+        return HEX.formatHex(out);
+    }
+
+    /**
+     * ANSI X9.63 KDF with SHA-256 (BouncyCastle KDF2BytesGenerator: counter from 1),
+     * the reference for the PQ-SUCI key derivation.
+     */
+    public static String x963(String zHex, String sharedInfoHex, int len) {
+        KDF2BytesGenerator g = new KDF2BytesGenerator(new SHA256Digest());
+        g.init(new KDFParameters(HEX.parseHex(zHex), HEX.parseHex(sharedInfoHex)));
+        byte[] out = new byte[len];
+        g.generateBytes(out, 0, len);
         return HEX.formatHex(out);
     }
 }

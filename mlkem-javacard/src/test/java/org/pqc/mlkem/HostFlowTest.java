@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import org.junit.jupiter.api.Test;
 import org.pqc.host.Check;
 import org.pqc.host.MlkemCard;
+import org.pqc.host.Suci;
+import org.pqc.host.SuciCheck;
 import org.pqc.host.Transport;
 
 /**
@@ -65,5 +67,28 @@ class HostFlowTest {
         MlkemCard.CardError e = assertThrows(MlkemCard.CardError.class,
                 () -> card.personalise(TestSupport.hex(TestSupport.oracleKeyPair()[0]), wrong, false));
         assertEquals(0x6982, e.sw);
+    }
+
+    /** The PQ-SUCI flow of mlkem-host: perso with the SUPI, then suci-check (GET IDENTITY + SIDF). */
+    @Test
+    void suciPersoThenCheck() throws Exception {
+        String[] kp = TestSupport.oracleKeyPair();
+        MlkemCard card = host(new CardSim());
+        byte[] issuerKey = TestSupport.hardened() ? CardSim.ISSUER_KEY : null;
+        byte[] supi = Suci.encodeSupi("208", "93", "0000000001", "12", 3);
+        card.personalise(TestSupport.hex(kp[0]), issuerKey, supi, TestSupport.hardened());
+        String report = SuciCheck.run(card, "208930000000001", 3,
+                c -> TestSupport.hex(TestSupport.oracleDecaps(kp[1], TestSupport.hex(c))));
+        assertTrue(report.startsWith("PASS"), report);
+        card.prepareSuci();
+        Suci.Supi s = Suci.deconceal(card.getIdentity(),
+                c -> TestSupport.hex(TestSupport.oracleDecaps(kp[1], TestSupport.hex(c))));
+        assertEquals("12", s.header.routingIndicator);
+        assertEquals(3, s.header.keyId);
+        if (TestSupport.hardened()) {
+            // after LOCK the SUPI is fixed
+            MlkemCard.CardError e = assertThrows(MlkemCard.CardError.class, () -> card.setSupi(supi, issuerKey));
+            assertEquals(0x6985, e.sw);
+        }
     }
 }

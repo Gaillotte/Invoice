@@ -80,7 +80,7 @@ def header(method_info, loc, hsize):
     return b0 & 0x0F, b1 >> 4, b1 & 0x0F  # max_stack, nargs, max_locals
 
 
-CLASSES = ['MLKEMApplet', 'MLKEM768', 'Keccak', 'Poly', 'Codec', 'Sampler', 'Sec', 'Config']
+CLASSES = ['MLKEMApplet', 'MLKEM768', 'Keccak', 'Poly', 'Codec', 'Sampler', 'Sec', 'Config', 'Suci', 'Hmac']
 
 
 def javap_methods(classes_dir):

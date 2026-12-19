@@ -1,0 +1,305 @@
+package org.pqc.mlkem;
+
+import javacard.framework.APDU;
+import javacard.framework.ISO7816;
+import javacard.framework.ISOException;
+import javacard.framework.JCSystem;
+import javacard.framework.Util;
+import javacard.security.AESKey;
+import javacard.security.MessageDigest;
+import javacardx.crypto.Cipher;
+
+/**
+ * PQ-SUCI, profile PQ-A (protection scheme id 0x0C, proprietary range of TS 33.501 Annex C):
+ * the ECIES of profiles A/B with X25519/P-256 replaced by ML-KEM-768 Encaps.
+ *
+ * <pre>
+ * (K, c)            = ML-KEM-768.Encaps(ek_HN)
+ * KDF (ANSI X9.63)  = SHA-256(K || 00000001 || c) || SHA-256(K || 00000002 || c)
+ *                   = AES key (16) || ICB (16) || MAC key (32)
+ * encMSIN           = MSIN XOR AES-128(AES key, ICB)[0..4]      (AES-128-CTR, one block)
+ * tag               = HMAC-SHA-256(MAC key, encMSIN)[0..7]
+ * SUCI (1,109 B)    = 01 || MCC/MNC (3) || routing indicator (2) || scheme id || HN key id
+ *                     || c (1,088) || encMSIN (5) || tag (8)
+ * </pre>
+ *
+ * <p>The SUCI is built once, kept in RAM (c in the library's ciphertext buffer, the
+ * 21 other bytes in {@code io}) and released once, by GET IDENTITY then GET RESPONSE.
+ */
+public final class Suci {
+
+    public static final short HEAD_LEN = (short) 8;
+    public static final short MSIN_LEN = (short) 5;
+    public static final short TAG_LEN = (short) 8;
+    public static final short TAIL_LEN = (short) (MSIN_LEN + TAG_LEN);
+    public static final short IO_LEN = (short) (HEAD_LEN + TAIL_LEN);
+    public static final short LEN = (short) (HEAD_LEN + MLKEM768.CT_LEN + TAIL_LEN);   // 1,109
+
+    /** SET_SUPI record, 12 bytes. */
+    public static final short SUPI_LEN = (short) 12;
+    static final short S_PLMN = 0;     // MCC/MNC, 3 B, TS 24.008 BCD
+    static final short S_RI = 3;       // routing indicator, 2 B BCD
+    static final short S_MSIN = 5;     // MSIN, 5 B BCD, F filler
+    static final short S_KEYID = 10;   // home network public key id
+    static final short S_SCHEME = 11;  // protection scheme id
+    public static final byte SCHEME_PQ_A = (byte) 0x0C;
+    /** First header byte: SUPI format IMSI (000), type of identity SUCI (001), TS 24.501. */
+    static final byte HEAD_SUCI_IMSI = (byte) 0x01;
+
+    /**
+     * Hardened flag values, equal to Sec.TRUE_H and Sec.FALSE_H [FI-01]. Defined here because
+     * javac records the class of every inlined constant: naming Sec outside a V2 block would
+     * put a reference to it into the V1 class (task checkV1Clean).
+     */
+    static final short YES = (short) 0x5AA5;
+    static final short NO = (short) 0xA55A;
+
+    /** V2: control-flow steps after the library's Encaps [FI-03]. */
+    static final short CF_SUCI = (short) 5;
+
+    // KDF output layout in kdf[]
+    private static final short K_AES = 0;
+    private static final short K_ICB = 16;
+    private static final short K_MAC = 32;
+    private static final short K_KS = 64;   // AES(ICB), the keystream block
+    private static final short KDF_LEN = 80;
+
+    private final MLKEM768 kem;
+    private final MessageDigest sha256;
+    private final Cipher aes;
+    private final AESKey key;
+    private final byte[] scratch;
+
+    private final byte[] supi;          // persistent SET_SUPI record
+    private final short[] supiChk;      // V2: checksum of supi [FI-06]
+    private final byte[] io;            // RAM, clear on reset: header [0..7], encMSIN || tag [8..20]
+    private final byte[] kdf;           // RAM, clear on deselect
+    /** RAM, clear on reset: [0] ready (TRUE_H when a SUCI is waiting), [1] bytes already sent. */
+    private final short[] st;
+    private short supiSet;              // persistent: TRUE_H once a SUPI is stored
+
+    Suci(MLKEM768 kem, MessageDigest sha256, Cipher aes, AESKey key, byte[] scratch) {
+        this.kem = kem;
+        this.sha256 = sha256;
+        this.aes = aes;
+        this.key = key;
+        this.scratch = scratch;
+        supi = new byte[SUPI_LEN];
+        supiChk = Config.HARDENED ? new short[2] : null;
+        io = JCSystem.makeTransientByteArray(IO_LEN, JCSystem.CLEAR_ON_RESET);
+        kdf = JCSystem.makeTransientByteArray(KDF_LEN, JCSystem.CLEAR_ON_DESELECT);
+        st = JCSystem.makeTransientShortArray((short) 2, JCSystem.CLEAR_ON_RESET);
+        supiSet = NO;
+    }
+
+    // ------------------------------------------------------------ SUPI
+
+    /** Parses and stores a 12-byte SET_SUPI record. Wrong content: 6A80. */
+    void setSupi(byte[] b, short off) {
+        if (b[(short) (off + S_SCHEME)] != SCHEME_PQ_A) {
+            ISOException.throwIt(ISO7816.SW_WRONG_DATA);
+        }
+        // BCD digits 0..9, or the F filler
+        for (short i = 0; i < S_KEYID; i++) {
+            byte v = b[(short) (off + i)];
+            if (!digit((byte) (v & 0x0F)) || !digit((byte) ((v >> 4) & 0x0F))) {
+                ISOException.throwIt(ISO7816.SW_WRONG_DATA);
+            }
+        }
+        drop();
+        JCSystem.beginTransaction();
+        Util.arrayCopy(b, off, supi, (short) 0, SUPI_LEN);
+        if (Config.HARDENED) {
+            checksum(supiChk);
+        }
+        supiSet = YES;
+        JCSystem.commitTransaction();
+    }
+
+    private static boolean digit(byte n) {
+        return n <= 9 || n == 0x0F;
+    }
+
+    boolean hasSupi() {
+        return supiSet == YES;
+    }
+
+    /** Fletcher-style checksum of the stored SUPI [FI-06]. */
+    private void checksum(short[] out) {
+        short s1 = 0;
+        short s2 = 0;
+        for (short i = 0; i < SUPI_LEN; i++) {
+            s1 = (short) (s1 + (supi[i] & 0xFF));
+            s2 = (short) (s2 + s1);
+        }
+        out[0] = s1;
+        out[1] = s2;
+    }
+
+    // ------------------------------------------------------------ build
+
+    /**
+     * Builds a new SUCI from m in mk[0..31]; mk[32..63] receives K. mk, kdf and scratch
+     * are wiped on return. The caller has checked the life cycle and {@link #hasSupi()}.
+     */
+    void build(byte[] mk) {
+        drop();
+        if (Config.HARDENED) {
+            // the SUPI must be the one SET_SUPI wrote [FI-06]
+            checksum(st);
+            Sec.checkEq(st[0], supiChk[0]);
+            Sec.checkEq(st[1], supiChk[1]);
+            st[0] = NO;
+            st[1] = 0;
+        }
+
+        kem.encaps(mk, (short) 0, mk, MLKEM768.M_LEN);
+        if (Config.HARDENED) {
+            Sec.checkTrue(kem.state[Sec.GATE]);
+        }
+        byte[] ct = kem.ciphertext();
+
+        // KDF, ANSI X9.63 with SHA-256, SharedInfo = c
+        kdfBlock(mk, ct, (byte) 1, K_AES);
+        kdfBlock(mk, ct, (byte) 2, K_MAC);
+        if (Config.HARDENED) {
+            Sec.step(kem.state, (short) 1);
+        }
+
+        // AES-128-CTR on 5 bytes: one keystream block AES(key, ICB)
+        key.setKey(kdf, K_AES);
+        aes.init(key, Cipher.MODE_ENCRYPT);
+        aes.doFinal(kdf, K_ICB, (short) 16, kdf, K_KS);
+        key.clearKey();
+        for (short i = 0; i < MSIN_LEN; i++) {
+            io[(short) (HEAD_LEN + i)] = (byte) (supi[(short) (S_MSIN + i)] ^ kdf[(short) (K_KS + i)]);
+        }
+        if (Config.HARDENED) {
+            Sec.step(kem.state, (short) 1);
+            // the MSIN must not leave in clear [FI-05]: a skipped XOR or a zero keystream
+            short same = 0;
+            for (short i = 0; i < MSIN_LEN; i++) {
+                same |= (short) (io[(short) (HEAD_LEN + i)] ^ supi[(short) (S_MSIN + i)]);
+            }
+            if (same == 0) {
+                Sec.attack();
+            }
+        }
+
+        // tag = HMAC-SHA-256(MAC key, encMSIN), truncated to 8 bytes
+        Hmac.compute(sha256, kdf, K_MAC, io, HEAD_LEN, MSIN_LEN, scratch, (short) 0, scratch, (short) 64);
+        Util.arrayCopyNonAtomic(scratch, (short) 64, io, (short) (HEAD_LEN + MSIN_LEN), TAG_LEN);
+        if (Config.HARDENED) {
+            Sec.step(kem.state, (short) 1);
+            // computed twice, compared in full [FI-04]
+            Hmac.compute(sha256, kdf, K_MAC, io, HEAD_LEN, MSIN_LEN, scratch, (short) 0, scratch, (short) 96);
+            short diff = 0;
+            for (short i = 0; i < Hmac.OUT_LEN; i++) {
+                diff |= (short) (scratch[(short) (64 + i)] ^ scratch[(short) (96 + i)]);
+            }
+            Sec.checkEq(diff, (short) 0);
+            Sec.step(kem.state, (short) 1);
+        }
+
+        // header
+        io[0] = HEAD_SUCI_IMSI;
+        Util.arrayCopyNonAtomic(supi, S_PLMN, io, (short) 1, (short) 5);   // MCC/MNC, routing indicator
+        io[6] = (byte) (supi[S_SCHEME] & 0x0F);
+        io[7] = supi[S_KEYID];
+
+        Util.arrayFillNonAtomic(kdf, (short) 0, KDF_LEN, (byte) 0);
+        Util.arrayFillNonAtomic(scratch, (short) 0, (short) 128, (byte) 0);
+        Util.arrayFillNonAtomic(mk, (short) 0, (short) 64, (byte) 0);
+        if (Config.HARDENED) {
+            Sec.step(kem.state, (short) 1);
+            Sec.checkEq(kem.state[Sec.CF], (short) (MLKEM768.CF_EXPECTED + CF_SUCI));
+        }
+        st[1] = 0;
+        st[0] = YES;      // released only after every step and check [FI-10]
+    }
+
+    /** kdf[at..+32] = SHA-256(K || 000000ctr || c). */
+    private void kdfBlock(byte[] mk, byte[] ct, byte ctr, short at) {
+        Util.arrayFillNonAtomic(scratch, (short) 0, (short) 4, (byte) 0);
+        scratch[3] = ctr;
+        sha256.reset();
+        sha256.update(mk, MLKEM768.M_LEN, MLKEM768.K_LEN);
+        sha256.update(scratch, (short) 0, (short) 4);
+        sha256.doFinal(ct, (short) 0, MLKEM768.CT_LEN, kdf, at);
+    }
+
+    // ------------------------------------------------------------ output
+
+    /** A SUCI is built and none of it has been sent. */
+    boolean fresh() {
+        return st[0] == YES && st[1] == 0;
+    }
+
+    /** Part of a SUCI has been sent and the rest is waiting for GET RESPONSE. */
+    boolean pending() {
+        return st[0] == YES && st[1] > 0;
+    }
+
+    boolean ready() {
+        return st[0] == YES;
+    }
+
+    /**
+     * Sends the next min(Le, 255, remaining) bytes. If bytes remain, ends with 61xx (xx = remaining,
+     * 00 for 256 or more) for GET RESPONSE. The last segment drops the SUCI: it is never sent twice.
+     */
+    void send(APDU apdu) {
+        if (Config.HARDENED) {
+            Sec.checkTrue(st[0]);
+        }
+        short pos = st[1];
+        short rem = (short) (LEN - pos);
+        short n = apdu.setOutgoing();
+        // at most 255 bytes per response, as GET_CT: Le = 00 (256) is answered with 255, which
+        // ISO 7816-4 allows (fewer bytes, then 61xx) and every reader and simulator accepts
+        if (n == 0 || n > (short) 255) {
+            n = (short) 255;
+        }
+        if (n > rem) {
+            n = rem;
+        }
+        apdu.setOutgoingLength(n);
+        short end = (short) (pos + n);
+        // header [0, 8), c [8, 1096), tail [1096, 1109)
+        short a = pos;
+        if (a < HEAD_LEN) {
+            short b = end < HEAD_LEN ? end : HEAD_LEN;
+            apdu.sendBytesLong(io, a, (short) (b - a));
+            a = b;
+        }
+        short ctEnd = (short) (HEAD_LEN + MLKEM768.CT_LEN);
+        if (a < end && a < ctEnd) {
+            short b = end < ctEnd ? end : ctEnd;
+            apdu.sendBytesLong(kem.ciphertext(), (short) (a - HEAD_LEN), (short) (b - a));
+            a = b;
+        }
+        if (a < end) {
+            apdu.sendBytesLong(io, (short) (a - MLKEM768.CT_LEN), (short) (end - a));
+        }
+        if (end == LEN) {
+            drop();
+            return;
+        }
+        st[1] = end;
+        rem = (short) (LEN - end);
+        ISOException.throwIt((short) (0x6100 | (rem > (short) 255 ? 0 : rem)));
+    }
+
+    /**
+     * Forgets the SUCI: flag and position, and if one was held, its tail and ciphertext.
+     * Costs nothing when no SUCI is held (the ENCAPS path).
+     */
+    void drop() {
+        if (st[0] != NO || st[1] != 0) {
+            Util.arrayFillNonAtomic(io, (short) 0, IO_LEN, (byte) 0);
+            kem.wipe();
+        }
+        st[0] = NO;
+        st[1] = 0;
+    }
+}

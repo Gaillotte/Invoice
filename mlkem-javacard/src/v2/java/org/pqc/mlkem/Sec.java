@@ -114,19 +114,7 @@ public final class Sec {
     public static void verifyHmac(AESKey key, MessageDigest sha256, byte[] scratch,
                                   byte[] data, short dataLen, byte[] tag, short tagOff) {
         key.getKey(scratch, (short) 96);
-        Util.arrayFillNonAtomic(scratch, (short) 0, (short) 64, (byte) 0x36);
-        for (short i = 0; i < (short) 32; i++) {
-            scratch[i] ^= scratch[(short) (96 + i)];
-        }
-        sha256.reset();
-        sha256.update(scratch, (short) 0, (short) 64);
-        sha256.doFinal(data, (short) 0, dataLen, scratch, (short) 64);
-        Util.arrayFillNonAtomic(scratch, (short) 0, (short) 64, (byte) 0x5C);
-        for (short i = 0; i < (short) 32; i++) {
-            scratch[i] ^= scratch[(short) (96 + i)];
-        }
-        sha256.update(scratch, (short) 0, (short) 64);
-        sha256.doFinal(scratch, (short) 64, (short) 32, scratch, (short) 64);
+        Hmac.compute(sha256, scratch, (short) 96, data, (short) 0, dataLen, scratch, (short) 0, scratch, (short) 64);
         short diff = 0;
         for (short i = 0; i < (short) 32; i++) {
             diff |= (short) (scratch[(short) (64 + i)] ^ tag[(short) (tagOff + i)]);

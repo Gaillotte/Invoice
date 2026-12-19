@@ -222,6 +222,8 @@ NATIVE_US = {
     'MessageDigest.doFinal': (300, 3000),   # SHA-256, one or two blocks
     'MessageDigest.update': (300, 3000),
     'AESKey.setKey': (100, 1000),
+    'Cipher.init': (50, 500),
+    'Cipher.doFinal': (100, 1000),          # AES-128, one block
     'JCSystem.beginTransaction': (100, 1000),
     'JCSystem.commitTransaction': (1000, 10000),
 }
@@ -247,6 +249,8 @@ def group(method):
         return 'MLKEM768 (A·r, glue)'
     if cls == 'Sec':
         return 'V2 checks (Sec)'
+    if cls in ('Suci', 'Hmac'):
+        return 'PQ-SUCI (Suci, Hmac)'
     return 'Applet'
 
 
