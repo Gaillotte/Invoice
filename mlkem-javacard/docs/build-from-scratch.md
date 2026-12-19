@@ -171,6 +171,8 @@ gradle check
 | `testV1` | The JUnit suite against V1 (`src/main` + `src/v1`) in jCardSim |
 | `testV2` | The same suite against V2 (`src/main` + `src/v2`) |
 | `checkV1Clean` | Fails if any V1 class refers to the V2-only class `Sec` |
+| `checkV2Clean` | Fails if any V2 class refers to the V1 debug class `Debug` |
+| `coverage` | Code coverage of both builds (JaCoCo and exact agent counts), summary in `build/reports/coverage/coverage-summary.txt`; about 3 minutes |
 
 The first run downloads jCardSim 2.2.2, BouncyCastle 1.87, JUnit 5.11 and ASM 9.8 into the Gradle cache (`~/.gradle/caches`, about 30 MB). It does not need the Java Card SDK.
 
@@ -209,8 +211,8 @@ Outputs:
 
 | File | What it is |
 | --- | --- |
-| `build/cap/mlkem-v1.cap` (+ `.sha256`) | V1 CAP file, about 64.3 KB on disk, 14,426 B loaded |
-| `build/cap/mlkem-v2.cap` (+ `.sha256`) | V2 CAP file, about 75.1 KB on disk, 17,039 B loaded |
+| `build/cap/mlkem-v1.cap` (+ `.sha256`) | V1 CAP file, about 64.2 KB on disk, 14,262 B loaded |
+| `build/cap/mlkem-v2.cap` (+ `.sha256`) | V2 CAP file, about 74.2 KB on disk, 16,895 B loaded |
 | `build/libs/mlkem-host.jar` | Runnable host tool, BouncyCastle included |
 | `build/libs/mlkem-javacard-v1.jar`, `-v2.jar` | Card classes as plain jars (from `assemble`) |
 
@@ -343,8 +345,9 @@ The setup is correct when all of the following hold:
 | Check | Where | Expected |
 | --- | --- | --- |
 | Build result | console | `BUILD SUCCESSFUL` |
-| Tests | `build/test-results/testV1`, `testV2` | 96 tests each, 0 failures (27 and 3 skipped) |
+| Tests | `build/test-results/testV1`, `testV2` | 103 tests each, 0 failures (29 and 4 skipped) |
 | V1 is clean | console | `checkV1Clean: no V1 class refers to Sec` |
+| V2 is clean | console | `checkV2Clean: no V2 class refers to Debug` |
 | CAP files | `build/cap/` | `mlkem-v1.cap`, `mlkem-v2.cap` and two `.sha256` files |
 | Off-card verifier | console | `Verification completed with 0 warnings and 0 errors`, once per CAP |
 | RAM | `build/reports/ram/ram-v*.txt` | “Transient RAM, applet total” 4010 B (V1), 4174 B (V2) |
@@ -372,6 +375,7 @@ On a real card, the setup is correct when `card-test.sh` ends with `check` repor
 | `gradle time` or `stack` fails with `python3: not found` or `javap` not found | Python 3 missing, or a JRE instead of a JDK | Install Python 3 and a full JDK |
 | Tests fail after editing the Keccak round | The round is generated | Edit `scripts/gen-keccak.py`, then run `python3 scripts/gen-keccak.py src/main/java/org/pqc/mlkem/Keccak.java` |
 | `checkV1Clean` fails | A V1 class calls `Sec` outside `if (Config.HARDENED)` | Put the call inside the `HARDENED` block |
+| `checkV2Clean` fails | A V2 class calls `Debug` outside `if (!Config.HARDENED)` | Put the call inside the `!HARDENED` block |
 | Card: `No reader found` / `SCARD_E_NO_SERVICE` | PC/SC daemon not running (Linux) | `sudo systemctl start pcscd`; check with `pcsc_scan` |
 | Java: `SCARD_E_NO_SERVICE` but `pcsc_scan` works | Java cannot find `libpcsclite` | Run with `-Dsun.security.smartcardio.library=/usr/lib/x86_64-linux-gnu/libpcsclite.so.1` |
 | gp: authentication failed | Wrong ISD key | Pass the card’s ISD key with `--key`; repeated failures can lock the card, so stop after one or two tries |

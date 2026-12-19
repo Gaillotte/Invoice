@@ -240,7 +240,7 @@ def group(method):
     if cls == 'Keccak':
         return 'Keccak (SHAKE, SHA3)'
     if cls == 'Poly':
-        return 'NTT and inverse NTT' if name in ('ntt', 'invNtt', 'log2') else 'Poly arithmetic'
+        return 'NTT and inverse NTT' if name in ('ntt', 'invNtt') else 'Poly arithmetic'
     if cls == 'Sampler':
         return 'Sampling (CBD)'
     if cls == 'Codec':

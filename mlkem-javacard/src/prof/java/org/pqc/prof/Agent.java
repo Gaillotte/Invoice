@@ -24,7 +24,7 @@ public final class Agent {
 
     /** The classes that go on the card; the test classes share their package. */
     static final Set<String> CARD = Set.of("MLKEMApplet", "MLKEM768", "Keccak", "Poly",
-            "Sampler", "Codec", "Config", "Sec", "Suci", "Hmac");
+            "Sampler", "Codec", "Config", "Sec", "Suci", "Hmac", "Debug");
     static final String PKG = "org/pqc/mlkem/";
     /** Phase methods: their lines name the context that the instructions below them run in. */
     static final Set<String> PHASE = Set.of("MLKEM768.encaps", "MLKEMApplet.encaps");

@@ -79,7 +79,7 @@ public final class Sec {
         short n = (short) (r & 0x0F);
         short x = (short) r;
         for (short i = 0; i < n; i++) {
-            x = Poly.fqmul(x, (short) 1353);
+            x = Poly.montRed(x * 1353);
         }
         return x; // returned, not stored: a static field would cost an NVM write
     }
@@ -96,6 +96,18 @@ public final class Sec {
         out[(short) (o + 1)] = s2;
     }
 
+
+    /** Fletcher-style checksum of the bytes b[0..len), into out[0], out[1] (SUPI record) [FI-06]. */
+    public static void checksumBytes(byte[] b, short len, short[] out) {
+        short s1 = 0;
+        short s2 = 0;
+        for (short i = 0; i < len; i++) {
+            s1 = (short) (s1 + (b[i] & 0xFF));
+            s2 = (short) (s2 + s1);
+        }
+        out[0] = s1;
+        out[1] = s2;
+    }
 
     /** The life cycle s must be a or b, checked twice [FI-02, LG-02]. */
     public static void requireState(short s, short a, short b) {

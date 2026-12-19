@@ -13,7 +13,7 @@ Both versions are built from one source tree:
 | Sources | `src/main` + `src/v1` | `src/main` + `src/v2` |
 | `Config.HARDENED` | `false` | `true` |
 | Peer key registration | `LOAD_EK` + `COMMIT_EK` | `LOAD_EK` + `COMMIT_EK` with issuer HMAC-SHA-256 + `LOCK` |
-| Debug commands | `ENCAPS_DET`, `GET_K`, `SUCI_DET` | removed by the compiler |
+| Debug commands | `ENCAPS_DET`, `GET_K`, `SUCI_DET` (class `Debug`) | not in the CAP: no command, no code |
 | PQ-SUCI SUPI record | `SET_SUPI` | `SET_SUPI` with issuer HMAC-SHA-256, before `LOCK` |
 | Side-channel / fault countermeasures | none (constant-time code only) | see below |
 
@@ -26,6 +26,13 @@ in `src/v2`. `src/v1` has an empty stand-in with the same names, only so the sha
 code compiles; the build leaves it out of the V1 CAP and jar. `gradle checkV1Clean`
 (part of `check` and of the V1 CAP build) fails if any V1 class names `Sec`, and the
 converter would fail too. V1 also allocates no checksum array and no V2 state array.
+
+The debug code works the same way in the other direction. The code behind `GET_K` (K
+export) and the command-supplied m of `ENCAPS_DET` and `SUCI_DET` lives in `Debug`, real
+in `src/v1` and an empty stand-in in `src/v2`. Every call to it sits inside
+`if (!Config.HARDENED)`, the build leaves the stand-in out of the V2 CAP and jar, and
+`gradle checkV2Clean` fails if any V2 class names `Debug`. The V2 CAP therefore holds no
+code that outputs K or takes m from a command [LG-12, SE-03].
 
 ## Build and test
 
@@ -61,10 +68,10 @@ pass the GlobalPlatform install parameters.
 Current result: **testV1 103 tests, 0 failed (28 V2-only skipped, plus EncapsTimeTest); testV2 103 tests, 0 failed (3 V1-only skipped, plus EncapsTimeTest).**
 
 Code coverage (`gradle coverage`, details in `docs/test-and-coverage.pdf`): the tests execute
-1,620 of the 1,644 card source lines, V1 and V2 merged (98.5 %), and 89 % of branch outcomes in each
-build. Lines are counted exactly by the profiling agent in coverage mode: JaCoCo, also run, marks
-lines that end in a throw as missed. The 24 lines not run cannot be reached by a command (private
-constructors, code after a throw, V2 fault-only second checks, a catch-all handler, two dead methods).
+1,614 of the 1,637 card source lines, V1 and V2 merged (98.6 %), and 90 to 91 % of branch outcomes
+in each build. Lines are counted exactly by the profiling agent in coverage mode: JaCoCo, also run, marks
+lines that end in a throw as missed. The 23 lines not run cannot be reached by a command (private
+constructors, code after a throw, V2 fault-only second checks, a catch-all handler).
 Outputs: `build/reports/coverage/coverage-summary.txt`, `coverage-card.csv` and JaCoCo HTML.
 
 BouncyCastle is the reference oracle. jCardSim bundles an old BC, so the oracle runs
@@ -85,12 +92,16 @@ SDK 3.2 converter, `-target 3.0.5 -i`; both CAPs pass the off-card verifier:
 
 | Component | V1 | V2 | Δ |
 |---|---|---|---|
-| Method (bytecode) | 12,520 B | 14,837 B | +2,317 B |
-| ConstantPool | 561 B | 629 B | +68 B |
-| RefLocation | 597 B | 815 B | +218 B |
+| Method (bytecode) | 12,355 B | 14,719 B | +2,364 B |
+| ConstantPool | 561 B | 617 B | +56 B |
+| RefLocation | 590 B | 803 B | +213 B |
 | StaticField (NTT and Keccak tables) | 488 B | 488 B | 0 |
-| Header, Directory, Import, Applet, Class | 260 B | 270 B | +10 B |
-| **Loaded code** | **14,426 B** | **17,039 B** | **+2,613 B (+18 %)** |
+| Header, Directory, Import, Applet, Class | 268 B | 268 B | 0 |
+| **Loaded code** | **14,262 B** | **16,895 B** | **+2,633 B (+18 %)** |
+
+Moving the debug code out of V2 and the V2-only helpers out of V1, and removing two
+unused methods (found by the coverage analysis), saved 164 B (V1) and 144 B (V2): the
+figures were 14,426 B and 17,039 B.
 
 PQ-SUCI (`Suci`, `Hmac` and five commands) added 1,706 B (V1) and 1,933 B (V2): the
 Encaps applet alone was 12,720 B and 15,106 B. Before the performance work (see Encaps
@@ -169,8 +180,8 @@ The profile and the optimisations are explained in
 
 | One ENCAPS command | V1 first build | **V1 now** | V2 first build | **V2 now** |
 |---|---|---|---|---|
-| Java Card bytecodes executed (measured) | 3,553,052 | **1,635,807** | 3,607,651 | **1,770,532** |
-| Weighted units (V2: slowest of 20 runs) | 6.66 M | **2.25 M** | 6.73 M | **2.39 M** |
+| Java Card bytecodes executed (measured) | 3,553,052 | **1,635,807** | 3,607,651 | **1,768,012** |
+| Weighted units (V2: slowest of 20 runs) | 6.66 M | **2.25 M** | 6.73 M | **2.38 M** |
 | Time at 2 M simple bytecodes/s | 3.3 s | **1.1 s** | 3.4 s | **1.2 s** |
 | Time at 1 M simple bytecodes/s | 6.7 s | **2.2 s** | 6.7 s | **2.4 s** |
 | Time at 0.5 M simple bytecodes/s | 13.3 s | **4.5 s** | 13.5 s | **4.8 s** |
@@ -183,7 +194,9 @@ The "now" columns include PQ-SUCI. It costs Encaps a few dozen units (V1 2,246,3
 2,246,240 before; V2 2,387,368 against 2,387,302), and the RAM + stack row now holds the
 SUCI path (before it: 4,301 B and 4,473 B). A SUCI adds 2,533 (V1) and 2,873 (V2) units of
 bytecode to its Encaps, plus native SHA-256 over about 2.2 KB for the KDF; PREPARE_SUCI
-lets the ME take that time while idle.
+lets the ME take that time while idle. Moving the V2-only helpers into `Sec` and computing the
+shuffled NTT's layer size from the layer index (instead of a `log2` call) later took V2
+from 2,387,368 to 2,383,297 units; V1 is unchanged.
 
 - **Weights, in simple bytecodes** (assumed): local and short operations 1, `int` operations 2,
   multiply 3, array access 3, field access 2, invoke 10, return 3. The 0.5 to 2 M/s speed is

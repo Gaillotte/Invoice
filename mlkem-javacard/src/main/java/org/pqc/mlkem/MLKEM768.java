@@ -107,10 +107,6 @@ public final class MLKEM768 {
         return ct;
     }
 
-    public byte[] encapsulationKey() {
-        return ek;
-    }
-
     // ------------------------------------------------------------ register
 
     /**
@@ -144,8 +140,17 @@ public final class MLKEM768 {
             }
         }
         if (Config.HARDENED) {
+            // t-hat[j] = ByteDecode_12 of ek, into work; inline so that V1 carries no copy
+            short p = 0;
             for (short j = 0; j < (short) 3; j++) {
-                decodeT(j);
+                for (short k = 0; k < Poly.N; k = (short) (k + 2)) {
+                    short x0 = (short) (ek[p] & 0xFF);
+                    short x1 = (short) (ek[(short) (p + 1)] & 0xFF);
+                    short x2 = (short) (ek[(short) (p + 2)] & 0xFF);
+                    work[k] = (short) (x0 | ((x1 & 0x0F) << 8));
+                    work[(short) (k + 1)] = (short) ((x1 >> 4) | (x2 << 4));
+                    p = (short) (p + 3);
+                }
                 Sec.checksum(work, chk, (short) (18 + (j << 1)));
             }
         }
@@ -268,19 +273,6 @@ public final class MLKEM768 {
         if (Config.HARDENED) {
             Sec.checkAtLeast(nz, MIN_NONZERO);   // a zeroed r or e would reveal m
             Sec.step(state, (short) 1);
-        }
-    }
-
-    /** t-hat[j] = ByteDecode_12 of ek, into work. */
-    private void decodeT(short j) {
-        short p = (short) (j * POLY12_LEN);
-        for (short k = 0; k < Poly.N; k = (short) (k + 2)) {
-            short x0 = (short) (ek[p] & 0xFF);
-            short x1 = (short) (ek[(short) (p + 1)] & 0xFF);
-            short x2 = (short) (ek[(short) (p + 2)] & 0xFF);
-            work[k] = (short) (x0 | ((x1 & 0x0F) << 8));
-            work[(short) (k + 1)] = (short) ((x1 >> 4) | (x2 << 4));
-            p = (short) (p + 3);
         }
     }
 

@@ -74,8 +74,10 @@ def ft(c, t):
     return '%5d/%-5d %s' % (c, t, pct(c, t))
 
 
-def source(proj, cls):
-    for d in ('src/main/java', 'src/v2/java', 'src/v1/java'):
+def source(proj, cls, v2):
+    # a class both trees define (Config, and the stand-ins Sec and Debug) is read from the
+    # tree of the build it was measured in: V2 if V2 has it, else V1
+    for d in ('src/main/java',) + (('src/v2/java', 'src/v1/java') if v2 else ('src/v1/java', 'src/v2/java')):
         p = os.path.join(proj, d, 'org/pqc/mlkem', cls + '.java')
         if os.path.exists(p):
             return d + '/org/pqc/mlkem/' + cls + '.java', open(p, encoding='utf-8').read().split('\n')
@@ -84,10 +86,12 @@ def source(proj, cls):
 
 def main():
     rep, proj = sys.argv[1], sys.argv[2]
-    ex = {'V1': load_exec(os.path.join(rep, 'exec-v1.tsv'), {'Sec'}),   # V1 Sec: stand-in, not in the CAP
-          'V2': load_exec(os.path.join(rep, 'exec-v2.tsv'), set())}
+    # the stand-ins, V1 Sec and V2 Debug, are not in the CAPs
+    ex = {'V1': load_exec(os.path.join(rep, 'exec-v1.tsv'), {'Sec'}),
+          'V2': load_exec(os.path.join(rep, 'exec-v2.tsv'), {'Debug'})}
     jc = {'V1': load_jacoco(os.path.join(rep, 'card-v1.xml')), 'V2': load_jacoco(os.path.join(rep, 'card-v2.xml'))}
     jc['V1'].pop('Sec', None)
+    jc['V2'].pop('Debug', None)
     host = load_jacoco(os.path.join(rep, 'host.xml'))
 
     out = []
@@ -180,7 +184,7 @@ def main():
         bad = sorted(set(ln for ln, x in m.items() if not x[0]) | set(one))
         if not bad:
             continue
-        path, text = source(proj, cls)
+        path, text = source(proj, cls, cls in ex['V2'])
         w('')
         w('  %s' % path)
         for ln in bad:

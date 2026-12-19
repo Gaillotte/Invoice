@@ -124,9 +124,9 @@ tasks.withType(Test).configureEach {
         dependsOn "test${V}"
         executionData = files(layout.buildDirectory.file("jacoco/test${V}.exec"))
         sourceDirectories.from files('src/main/java', "src/${v}/java")
-        // the V1 Sec stand-in is not in the CAP (see checkV1Clean)
+        // the stand-ins (V1 Sec, V2 Debug) are not in the CAPs (see checkV1Clean, checkV2Clean)
         classDirectories.from(sourceSets[v].output.classesDirs.collect {
-            fileTree(it) { if (V == 'V1') exclude 'org/pqc/mlkem/Sec.class' }
+            fileTree(it) { exclude(V == 'V1' ? 'org/pqc/mlkem/Sec.class' : 'org/pqc/mlkem/Debug.class') }
         })
         reports {
             xml.required = true
@@ -233,6 +233,7 @@ tasks.register('jarV1', Jar) {
 tasks.register('jarV2', Jar) {
     archiveBaseName = 'mlkem-javacard-v2'
     from sourceSets.v2.output
+    exclude 'org/pqc/mlkem/Debug.class' // empty stand-in, see checkV2Clean
 }
 // build/libs/mlkem-host.jar: java -jar mlkem-host.jar info | perso | encaps | check | keygen
 tasks.register('hostJar', Jar) {
@@ -326,44 +327,50 @@ tasks.register('jcExports', Copy) {
     into layout.buildDirectory.dir('jc-exports')
 }
 
-// V1 must hold no V2 code. Every V2 helper lives in Sec, which only the V2 tree
-// implements; V1 compiles against an empty stand-in that no V1 class may name.
-tasks.register('checkV1Clean') {
-    description = 'Fails if a V1 class refers to the V2-only class Sec'
-    group = 'verification'
-    dependsOn 'compileV1Java'
-    def dirs = sourceSets.v1.output.classesDirs
-    inputs.files dirs
-    doLast {
-        def needle = 'org/pqc/mlkem/Sec'.getBytes('UTF-8')
-        def bad = []
-        dirs.each { d ->
-            fileTree(d).include('**/*.class').exclude('org/pqc/mlkem/Sec.class').each { f ->
-                byte[] b = f.bytes
-                for (int i = 0; i <= b.length - needle.length; i++) {
-                    if ((0..<needle.length).every { b[i + it] == needle[it] }) { bad << f.name; break }
+// V1 must hold no V2 code, and V2 no V1 debug code. Every V2 helper lives in Sec, which
+// only the V2 tree implements; the V1 debug commands live in Debug, which only the V1 tree
+// implements. Each build compiles against an empty stand-in of the other class, which none
+// of its classes may name and which its CAP and jar leave out [LG-12, SE-03].
+def cleanCheck(String task, String v, String standIn, String what) {
+    tasks.register(task) {
+        description = "Fails if a ${v.toUpperCase()} class refers to the ${what} class ${standIn}"
+        group = 'verification'
+        dependsOn "compile${v.capitalize()}Java"
+        def dirs = sourceSets[v].output.classesDirs
+        inputs.files dirs
+        doLast {
+            def needle = "org/pqc/mlkem/${standIn}".getBytes('UTF-8')
+            def bad = []
+            dirs.each { d ->
+                fileTree(d).include('**/*.class').exclude("org/pqc/mlkem/${standIn}.class").each { f ->
+                    byte[] b = f.bytes
+                    for (int i = 0; i <= b.length - needle.length; i++) {
+                        if ((0..<needle.length).every { b[i + it] == needle[it] }) { bad << f.name; break }
+                    }
                 }
             }
+            if (bad) {
+                throw new GradleException("${v.toUpperCase()} classes refer to the ${what} class ${standIn}: ${bad.join(', ')}")
+            }
+            logger.lifecycle("${task}: no ${v.toUpperCase()} class refers to ${standIn}")
         }
-        if (bad) {
-            throw new GradleException("V1 classes refer to the V2-only class Sec: ${bad.join(', ')}")
-        }
-        logger.lifecycle('checkV1Clean: no V1 class refers to Sec')
     }
+    tasks.named('check') { dependsOn task }
 }
-tasks.named('check') { dependsOn 'checkV1Clean' }
+cleanCheck('checkV1Clean', 'v1', 'Sec', 'V2-only')
+cleanCheck('checkV2Clean', 'v2', 'Debug', 'V1 debug')
 
 def capTasks(String v, String pkgVersion) {
     def V = v.toUpperCase()
     def outDir = layout.buildDirectory.dir("cap-work/${v}")
-    // the converter reads a copy of the classes; the V1 copy leaves out the Sec stand-in,
-    // so a V1 class that still named Sec would make the conversion fail
+    // the converter reads a copy of the classes without the build's stand-in (V1: Sec,
+    // V2: Debug), so a class that still named it would make the conversion fail
     def stage = layout.buildDirectory.dir("cap-classes/${v}")
     tasks.register("stageClasses${V}", Sync) {
         dependsOn "compile${V}Java"
-        if (v == 'v1') { dependsOn 'checkV1Clean' }
+        dependsOn(v == 'v1' ? 'checkV1Clean' : 'checkV2Clean')
         from sourceSets[v].output.classesDirs
-        if (v == 'v1') { exclude 'org/pqc/mlkem/Sec.class' }
+        exclude(v == 'v1' ? 'org/pqc/mlkem/Sec.class' : 'org/pqc/mlkem/Debug.class')
         into stage
     }
     def classes = files(stage)

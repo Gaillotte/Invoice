@@ -110,7 +110,7 @@ public final class Suci {
         JCSystem.beginTransaction();
         Util.arrayCopy(b, off, supi, (short) 0, SUPI_LEN);
         if (Config.HARDENED) {
-            checksum(supiChk);
+            Sec.checksumBytes(supi, SUPI_LEN, supiChk);
         }
         supiSet = YES;
         JCSystem.commitTransaction();
@@ -124,18 +124,6 @@ public final class Suci {
         return supiSet == YES;
     }
 
-    /** Fletcher-style checksum of the stored SUPI [FI-06]. */
-    private void checksum(short[] out) {
-        short s1 = 0;
-        short s2 = 0;
-        for (short i = 0; i < SUPI_LEN; i++) {
-            s1 = (short) (s1 + (supi[i] & 0xFF));
-            s2 = (short) (s2 + s1);
-        }
-        out[0] = s1;
-        out[1] = s2;
-    }
-
     // ------------------------------------------------------------ build
 
     /**
@@ -146,7 +134,7 @@ public final class Suci {
         drop();
         if (Config.HARDENED) {
             // the SUPI must be the one SET_SUPI wrote [FI-06]
-            checksum(st);
+            Sec.checksumBytes(supi, SUPI_LEN, st);
             Sec.checkEq(st[0], supiChk[0]);
             Sec.checkEq(st[1], supiChk[1]);
             st[0] = NO;

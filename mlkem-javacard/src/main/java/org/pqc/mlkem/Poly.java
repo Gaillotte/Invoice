@@ -46,20 +46,12 @@ public final class Poly {
         return (short) ((a - t * Q) >> 16);
     }
 
-    static short fqmul(short a, short b) {
-        return montRed(a * b);
-    }
-
     /** Centred representative of a mod q. */
     static short barrett(short a) {
         int t = (BARRETT_V * a + (1 << 25)) >> 26;
         return (short) (a - t * Q);
     }
 
-    /** Maps a centred value to [0, q) without a branch. */
-    static short toPositive(short a) {
-        return (short) (a + ((a >> 15) & Q));
-    }
 
     /**
      * Forward NTT in place on a[off .. off+255]. Output is reduced to [0, q).
@@ -80,7 +72,7 @@ public final class Poly {
             for (short len = 128; len >= 2; len = (short) (len >> 1)) {
                 short r0 = (short) (perm[(short) (permOff + 2 * layer)] & 0x7F);
                 short r1 = (short) (perm[(short) (permOff + 2 * layer + 1)] & 0x7F);
-                short lenLog = log2(len);
+                short lenLog = (short) (7 - layer);       // len = 128 >> layer
                 short groups = (short) (128 >> lenLog);
                 short gmask = (short) (groups - 1);
                 short cmask = (short) (len - 1);
@@ -150,7 +142,7 @@ public final class Poly {
             for (short len = 2; len <= 128; len = (short) (len << 1)) {
                 short r0 = (short) (perm[(short) (permOff + 2 * layer)] & 0x7F);
                 short r1 = (short) (perm[(short) (permOff + 2 * layer + 1)] & 0x7F);
-                short lenLog = log2(len);
+                short lenLog = (short) (layer + 1);       // len = 2 << layer
                 short groups = (short) (128 >> lenLog);
                 short gmask = (short) (groups - 1);
                 short cmask = (short) (len - 1);
@@ -239,12 +231,4 @@ public final class Poly {
         return count;
     }
 
-    private static short log2(short v) {
-        short r = 0;
-        while (v > 1) {
-            v = (short) (v >> 1);
-            r++;
-        }
-        return r;
-    }
 }

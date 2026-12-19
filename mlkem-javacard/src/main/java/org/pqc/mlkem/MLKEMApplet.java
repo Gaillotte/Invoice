@@ -277,7 +277,7 @@ public final class MLKEMApplet extends Applet {
                 break;
             case INS_GET_K:
                 if (!Config.HARDENED) {
-                    getK(apdu);           // debug command, compiled out of V2 [SE-03]
+                    Debug.getK(apdu, flags[0], mk);   // debug command, V1 only [SE-03]
                     return;
                 }
                 break;
@@ -366,13 +366,14 @@ public final class MLKEMApplet extends Applet {
         flags[0] = 1;
     }
 
-    /** m into mk[0..31]: from the command data (debug) or from the RNG. */
+    /**
+     * m into mk[0..31]: from the RNG, or in V1 from the command data (debug). In V2
+     * {@code !Config.HARDENED && deterministic} is false at compile time: javac drops that
+     * branch, so no V2 code takes m from the command [LG-12].
+     */
     private void drawM(byte[] buf, short len, boolean deterministic) {
-        if (deterministic) {
-            if (len != MLKEM768.M_LEN) {
-                ISOException.throwIt(ISO7816.SW_WRONG_LENGTH);
-            }
-            Util.arrayCopyNonAtomic(buf, ISO7816.OFFSET_CDATA, mk, (short) 0, MLKEM768.M_LEN);
+        if (!Config.HARDENED && deterministic) {
+            Debug.takeM(buf, len, mk);
         } else {
             if (len != 0) {
                 ISOException.throwIt(ISO7816.SW_WRONG_LENGTH);
@@ -487,15 +488,6 @@ public final class MLKEMApplet extends Applet {
         }
         apdu.setOutgoingLength(n);
         apdu.sendBytesLong(kem.ciphertext(), off, n);
-    }
-
-    private void getK(APDU apdu) {
-        if (flags[0] != 1) {
-            ISOException.throwIt(ISO7816.SW_CONDITIONS_NOT_SATISFIED);
-        }
-        byte[] buf = apdu.getBuffer();
-        Util.arrayCopyNonAtomic(mk, MLKEM768.M_LEN, buf, (short) 0, MLKEM768.K_LEN);
-        apdu.setOutgoingAndSend((short) 0, MLKEM768.K_LEN);
     }
 
     private void encrypt(APDU apdu) {

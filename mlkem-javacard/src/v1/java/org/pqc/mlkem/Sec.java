@@ -37,6 +37,8 @@ public final class Sec {
 
     public static void checksum(short[] w, short[] out, short o) { }
 
+    public static void checksumBytes(byte[] b, short len, short[] out) { }
+
     public static void requireState(short s, short a, short b) { }
 
     public static void verifyHmac(AESKey key, MessageDigest sha256, byte[] scratch,

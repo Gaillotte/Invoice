@@ -10,15 +10,14 @@ This document describes the test suite of the ML-KEM-768 Java Card project and m
 | --- | --- | --- |
 | JUnit tests run | 103 (29 skipped: V2-only and profiling) | 103 (4 skipped: V1-only and profiling) |
 | Failures | 0 | 0 |
-| Card lines executed (exact) | 1,324 / 1,359 (97.4 %) | 1,597 / 1,629 (98.0 %) |
-| Card bytecode instructions executed | 8,720 / 8,895 (98.0 %) | 10,439 / 10,525 (99.2 %) |
-| Branch outcomes seen (both ways of each `if`) | 241 / 270 (89.3 %) | 327 / 368 (88.9 %) |
+| Card lines executed (exact) | 1,326 / 1,337 (99.2 %) | 1,588 / 1,609 (98.7 %) |
+| Card bytecode instructions executed | 8,726 / 8,751 (99.7 %) | 10,415 / 10,451 (99.7 %) |
+| Branch outcomes seen (both ways of each `if`) | 241 / 264 (91.3 %) | 324 / 360 (90.0 %) |
 
-Merged over both builds, **1,620 of the 1,644 card source lines run (98.5 %)**. The 24 lines that never run fall into five groups, and no command can reach any of them:
+Merged over both builds, **1,614 of the 1,637 card source lines run (98.6 %)**. The 23 lines that never run fall into four groups, and no command can reach any of them:
 
 - private constructors;
 - code javac emits after a call that always throws;
-- two unused accessor methods;
 - the second half of V2’s double checks, which only a physical fault can reach;
 - V2’s catch-all `RuntimeException` handler.
 
@@ -32,7 +31,13 @@ The analysis found real gaps, and they are now closed:
 
 A new test class, `ApduErrorTest` (7 tests), covers them. Card line coverage went from 97.6 % to 98.5 %, and branch-outcome coverage from 84–85 % to 89 %.
 
-The analysis also found dead code worth removing. The main one: the V2 CAP still carries the bytecode of the V1 debug command `GET_K`, which returns the shared key K. No command reaches it, because the V2 dispatcher drops the case, but an evaluator reading the CAP will see it. See *Uncovered code analysis*.
+The analysis also found code that a build carried but could never run, and that code has since been removed:
+
+- The V2 CAP held the bytecode of the V1 debug command `GET_K`, which returns the shared key K, and the debug path that takes m from the command. No command could reach either, but an evaluator reading the CAP would see them. They now live in a V1-only class, `Debug`, and the V2 CAP has none of that code. A new build check, `checkV2Clean`, keeps it that way.
+- V1 carried four helpers only V2 uses.
+- Two methods had no caller.
+
+The cleanup saved 164 B of loaded code in V1 and 144 B in V2, and 4,071 units of V2 Encaps time. All figures in this report are measured after it. See *Uncovered code analysis*.
 
 Run everything with `gradle coverage`. It writes `build/reports/coverage/coverage-summary.txt`, a CSV, and JaCoCo HTML reports with the source coloured line by line.
 
@@ -184,7 +189,7 @@ The tasks `profileCoverageV1` / `profileCoverageV2` run the whole suite under th
 
 `switch` statements are not counted as branches. Their cases are measured by the lines they contain. A line with a compound condition (`a || b || c`) compiles to several jumps; it is listed as one-sided if any of them went only one way.
 
-**Scope.** The card code is all of src/main plus the build’s own `Config` and `Sec`. Static initialisers are left out because the agent does not instrument them. The host code is measured with JaCoCo only: no host code signals errors by throwing on every path, so the lower bound is close to the truth there.
+**Scope.** The card code is all of src/main plus the build’s own `Config` and its real build-only class: `Sec` in V2, `Debug` in V1. The stand-ins (V1 `Sec`, V2 `Debug`) are left out, as the CAPs leave them out. Static initialisers are left out because the agent does not instrument them. The host code is measured with JaCoCo only: no host code signals errors by throwing on every path, so the lower bound is close to the truth there.
 
 **Running it.** `gradle coverage` runs JaCoCo’s two test builds, the two agent runs and the three reports, then the summary. It takes about 3 minutes. The outputs are in `build/reports/coverage/`:
 
@@ -195,9 +200,9 @@ The tasks `profileCoverageV1` / `profileCoverageV2` run the whole suite under th
 
 ## Coverage results
 
-All figures in this section are from the final suite, with `ApduErrorTest` included.
+All figures in this section are from the final suite and code (after the cleanup), with `ApduErrorTest` included.
 
-*Chart: Every card file runs at least 92 % of its lines; only V2's Sec.java is lower (build/reports/coverage/coverage-summary.txt, section 2 · exact counts, 103 tests per build · Config.java (1 line, a private constructor) left out)*
+*Chart: Every card file runs at least 90 % of its lines; only V2's Sec.java is lower (build/reports/coverage/coverage-summary.txt, section 2 · exact counts, 103 tests per build · Config.java (1 line, a private constructor) left out)*
 
 The lowest bar is `Sec.java`, the V2 countermeasure helpers, and it is low by design. Its 9 missed lines are the `attack()` calls behind the *second* test of each double check, plus the private constructor and the closing line of `attack()`. A test can only reach the second test if the first one is skipped, which takes a physical fault (see the next section). Every first test, and every `attack()` behind one, is executed.
 
@@ -208,40 +213,38 @@ The lowest bar is `Sec.java`, the V2 countermeasure helpers, and it is low by de
 | Codec | 37/38 | 6/6 | 37/38 | 6/6 |
 | Hmac | 13/14 | 2/2 | 13/14 | 2/2 |
 | Keccak | 693/693 | 18/18 | 693/693 | 18/18 |
-| MLKEM768 | 184/194 | 42/44 | 251/252 | 51/52 |
-| MLKEMApplet | 203/207 | 87/102 | 246/260 | 104/128 |
-| Poly | 55/63 | 24/26 | 137/139 | 50/50 |
+| MLKEM768 | 184/184 | 42/42 | 249/249 | 51/52 |
+| MLKEMApplet | 195/199 | 83/98 | 245/250 | 103/122 |
+| Poly | 55/56 | 24/24 | 131/132 | 48/48 |
 | Sampler | 46/47 | 18/18 | 50/51 | 18/18 |
-| Sec | – (stand-in) | – | 46/55 | 27/34 |
-| Suci | 93/102 | 44/54 | 124/126 | 51/60 |
+| Suci | 93/94 | 44/52 | 116/118 | 49/58 |
+| Sec | – (stand-in) | – | 54/63 | 29/36 |
+| Debug | 10/11 | 4/4 | – (stand-in) | – |
 | Config | 0/1 | – | 0/1 | – |
-| **Total** | **1,324/1,359 (97.4 %)** | **241/270 (89.3 %)** | **1,597/1,629 (98.0 %)** | **327/368 (88.9 %)** |
+| **Total** | **1,326/1,337 (99.2 %)** | **241/264 (91.3 %)** | **1,588/1,609 (98.7 %)** | **324/360 (90.0 %)** |
 
-Methods executed: V1 63/74, V2 76/85. Some methods never run in either build: the six private constructors, `MLKEM768.encapsulationKey` and `Poly.toPositive`. The rest is code a build compiles but never calls:
+Methods executed: V1 64/70, V2 73/79. Every method not run is a private constructor. Each build now compiles only code it can call: V1 carries no V2-only helper, and V2 carries no debug method.
 
-- V1 carries four V2-only helpers: `MLKEM768.decodeT`, `Suci.checksum`, `Poly.fqmul` and `Poly.log2`.
-- V2 carries the V1 debug method `MLKEMApplet.getK`.
-
-The per-build line figures are lower than the merged one for this reason: some lines in each build’s bytecode only run in the other build. The chart counts 1,643 lines because it leaves out `Config.java`’s one line, a private constructor. With that line, the merged figure is 1,620/1,644 (98.5 %).
+The per-build line figures differ from the merged one because some lines in each build’s bytecode only run in the other build. The chart counts 1,636 lines because it leaves out `Config.java`’s one line, a private constructor. With that line, the merged figure is 1,614/1,637 (98.6 %).
 
 ### Effect of the coverage analysis on the suite
 
-|  | Before (96 tests) | After (103 tests) |
-| --- | --- | --- |
-| Card lines, merged | 1,605/1,644 (97.6 %) | 1,620/1,644 (98.5 %) |
-| V1 branch outcomes | 227/270 (84.1 %) | 241/270 (89.3 %) |
-| V2 branch outcomes | 313/368 (85.1 %) | 327/368 (88.9 %) |
-| MLKEMApplet lines, merged | 257/275 (93.5 %) | 269/275 (97.8 %) |
-| Keccak lines | 691/693 | 693/693 |
+|  | Before (96 tests) | After ApduErrorTest (103 tests) | After the code cleanup |
+| --- | --- | --- | --- |
+| Card lines, merged | 1,605/1,644 (97.6 %) | 1,620/1,644 (98.5 %) | 1,614/1,637 (98.6 %) |
+| V1 branch outcomes | 227/270 (84.1 %) | 241/270 (89.3 %) | 241/264 (91.3 %) |
+| V2 branch outcomes | 313/368 (85.1 %) | 327/368 (88.9 %) | 324/360 (90.0 %) |
+| MLKEMApplet lines, merged | 257/275 (93.5 %) | 269/275 (97.8 %) | 261/267 (97.8 %) |
+| Keccak lines | 691/693 | 693/693 | 693/693 |
 
 ### JaCoCo cross-check
 
 |  | JaCoCo lines | JaCoCo branches | Exact lines |
 | --- | --- | --- | --- |
-| V1 | 1,298/1,357 (95.7 %) | 254/285 (89.1 %) | 1,324/1,359 (97.4 %) |
-| V2 | 1,564/1,626 (96.2 %) | 341/383 (89.0 %) | 1,597/1,629 (98.0 %) |
+| V1 | 1,300/1,334 (97.5 %) | 254/279 (91.0 %) | 1,326/1,337 (99.2 %) |
+| V2 | 1,555/1,606 (96.8 %) | 338/375 (90.1 %) | 1,588/1,609 (98.7 %) |
 
-The two tools agree within 2 points on lines. The difference is the throwing lines that JaCoCo cannot see, as the method section explains. The line totals differ by two because the tools attribute a few lines differently (javac’s synthetic code after a throw, `switch` tables). Branch percentages match although the totals differ, because JaCoCo also counts each `switch` case as a branch.
+The two tools agree within 2 points on lines. The difference is the throwing lines that JaCoCo cannot see, as the method section explains. The line totals differ by three because the tools attribute a few lines differently (javac’s synthetic code after a throw, `switch` tables). Branch percentages match although the totals differ, because JaCoCo also counts each `switch` case as a branch.
 
 ### Host code (JaCoCo)
 
@@ -260,17 +263,16 @@ Excluding the CLI and PC/SC classes, host coverage is 258/283 lines (91.2 %). `H
 
 ## Uncovered code analysis
 
-The full list, with source text, is section 5 of `coverage-summary.txt`. The 24 card lines that no test runs fall into five groups:
+The full list, with source text, is section 5 of `coverage-summary.txt`. The 23 card lines that no test runs fall into four groups:
 
 | Group | Lines | Where | Reachable? | Action |
 | --- | --- | --- | --- | --- |
-| Private constructors | 6 | Codec 12, Config 19, Hmac 17, Poly 41, Sampler 6, Sec 36 | No: they only stop instantiation | None |
-| Code after a call that always throws | 6 | MLKEMApplet 244, 271 (V1), 288, 452; Sec 40; Suci 291 | No: javac emits a `return`, `break` or closing `}` after `getIdentity`, `suci.send` or `ISOException.throwIt`, which never return there | None |
-| Fault-only second checks (V2) | 8 | Sec 48, 55, 58, 65, 68, 106, 127; Suci 185 | Only by a physical fault that skips the first check, or by one that zeroes the AES keystream (Suci 185) | Laser or glitch campaign at the lab; not reachable in software |
-| Catch-all handler (V2) | 2 | MLKEMApplet 176–177 | Only if the runtime throws something other than `ISOException`, for example a corrupted array index | Could be reached by a fault-injection test that corrupts an index; low value |
-| Dead methods | 2 | `MLKEM768.encapsulationKey()` line 111; `Poly.toPositive()` line 61 | No caller | Remove (saves CAP bytes) |
+| Private constructors | 7 | Codec 12, Config 19, Hmac 17, Poly 41, Sampler 6, Sec 36 (V2), Debug 17 (V1) | No: they only stop instantiation | None |
+| Code after a call that always throws | 6 | MLKEMApplet 244, 271 (V1), 288, 453; Sec 40; Suci 279 | No: javac emits a `return`, `break` or closing `}` after `getIdentity`, `suci.send` or `ISOException.throwIt`, which never return there | None |
+| Fault-only second checks (V2) | 8 | Sec 48, 55, 58, 65, 68, 118, 139; Suci 173 | Only by a physical fault that skips the first check, or by one that zeroes the AES keystream (Suci 173) | Laser or glitch campaign at the lab; not reachable in software |
+| Catch-all handler (V2) | 2 | MLKEMApplet 176–177 | Only if the runtime throws something other than `ISOException`, for example on a corrupted array index | Could be reached by a fault-injection test that corrupts an index; low value |
 
-**One-sided conditions.** 33 executed lines hold a condition that the tests only ever saw go one way. Nearly all are compound checks such as `P1 != 0 || P2 != 0` or `len != lc || len == 0 || off < 0 || …`. The tests make one sub-condition true (usually the first) and never the later ones alone, so the later sub-conditions have no test of their own. The others are:
+**One-sided conditions.** 31 executed lines hold a condition that the tests only ever saw go one way. Nearly all are compound checks such as `P1 != 0 || P2 != 0` or `len != lc || len == 0 || off < 0 || …`. The tests make one sub-condition true (usually the first) and never the later ones alone, so the later sub-conditions have no test of their own. The others are:
 
 - V2 double checks, whose second test is fault-only, as above;
 - `Suci.send`’s segment arithmetic, where the header always fits in the first segment;
@@ -278,13 +280,28 @@ The full list, with source text, is section 5 of `coverage-summary.txt`. The 24 
 
 None of these hides a reachable line. The risk is that a later edit to one sub-condition goes unnoticed. If a lab asks for full condition coverage, the fix is a table-driven test that makes each sub-condition true on its own.
 
-**Findings for the code.**
+**Findings for the code, now fixed.** The first analysis showed code that a build compiled but could never call. It counted as “not run”, and some of it should not have been in the CAP at all.
 
-1. **V2 carries the V1 debug method `getK`.** `if (!Config.HARDENED)` removes the *call* in `dispatch`, but not the private method `getK`, which copies K into the APDU buffer. The same holds for the deterministic branch of `drawM`, which reads m from the command. No command can reach either one, so this is not a vulnerability. But an evaluator reviewing the CAP will see a method that outputs the shared key. Move both into a V1-only class (as `Sec` is split), or guard the whole method body with `if (!Config.HARDENED)`. That also makes the V2 CAP smaller.
-2. **V1 carries four V2-only helpers:** `MLKEM768.decodeT`, `Suci.checksum`, `Poly.fqmul`, `Poly.log2`. They have no V1 caller. The same fix applies, and it shrinks the V1 CAP.
-3. **Two dead methods**, `MLKEM768.encapsulationKey()` and `Poly.toPositive()`: remove them.
+1. **V2 carried the V1 debug code.** `if (!Config.HARDENED)` removed the *call* to the private method `getK` (which copies K into the APDU buffer), but the converter keeps every method, so its bytecode was still in the V2 CAP. So was the `drawM` branch that takes m from the command. Both now live in `Debug`, a class that, like `Sec`, has two versions: the real one in `src/v1`, an empty stand-in in `src/v2`.
+   - Every call to `Debug` sits inside `if (!Config.HARDENED)`.
+   - The V2 CAP and jar leave the stand-in out.
+   - The new task `checkV2Clean` (part of `check` and of the V2 CAP build) fails if any V2 class names `Debug`.
+   - `javap` confirms that the V2 `drawM` no longer reads the debug flag.
+2. **V1 carried four V2-only helpers.** They are now either inside the `HARDENED` code or in `Sec`, so V1 compiles none of them:
+   - `MLKEM768.decodeT` is now inline in the `HARDENED` block of the registration;
+   - `Suci.checksum` became `Sec.checksumBytes`;
+   - `Poly.fqmul` is replaced by a direct `montRed` call in `Sec.delay`;
+   - `Poly.log2` is replaced by the layer index of the shuffled NTT (`7 − layer` forward, `layer + 1` inverse), which is also faster.
+3. **Two dead methods were removed**: `MLKEM768.encapsulationKey()` and `Poly.toPositive()`.
 
-These changes alter the CAP sizes reported in the design and profiling docs, so they are left for a separate change and are not made here.
+| Effect | V1 | V2 |
+| --- | --- | --- |
+| Loaded code | 14,426 → 14,262 B (−164 B) | 17,039 → 16,895 B (−144 B) |
+| Encaps, weighted units (slowest run) | 2,246,301 (unchanged) | 2,387,368 → 2,383,297 (−4,071) |
+| Worst-case stack, RAM | unchanged (388 B, 4,010 B) | unchanged (398 B, 4,174 B) |
+| Tests | 103, all pass | 103, all pass |
+
+Both CAPs pass the off-card verifier.
 
 **Gaps the analysis closed.** The first run showed some reachable code with no test:
 
@@ -340,7 +357,7 @@ These changes alter the CAP sizes reported in the design and profiling docs, so 
 | LG-01, LG-15 | Strict APDU parsing | lengthAndParameterChecks, ApduErrorTest |
 | LG-02, LG-05, SE-08 | Life cycle | v2LockMakesThePeerKeyPermanent, encapsBeforeRegistrationIsRefused, v2SetSupiNeedsTheIssuerMacAndIsRefusedAfterLock |
 | LG-03, SE-07, SC-05 | Issuer-authenticated personalisation | v2RejectsKeyWithoutIssuerMac, v2InstallNeedsIssuerKey, HostFlowTest.v2PersoWithTheWrongIssuerKeyIsRefused |
-| LG-12, SE-03 | No debug command, K never output | v2DebugCommandsAreAbsent (but see finding 1 above) |
+| LG-12, SE-03 | No debug command, K never output | v2DebugCommandsAreAbsent; build check checkV2Clean (no V2 class names Debug) |
 | LG-14 | One status word for unexpected failures | Not triggered (catch-all handler, see above) |
 | SC-08, SC-09 | Shuffling, random delays | shuffledNttGivesTheSameResult, randomisationDoesNotChangeTheResult (correctness only; leakage needs a lab) |
 | SE-05 | RNG self-check | ApduErrorTest.v2StuckRandomGeneratorIsDetected |
@@ -364,8 +381,9 @@ These changes alter the CAP sizes reported in the design and profiling docs, so 
 
 **Next steps, in order of value.**
 
-1. Split the V1 debug code (`getK`, deterministic `drawM`) out of the V2 CAP, and the V2 helpers out of V1. Remove the two dead methods. Then re-measure the CAP sizes and update the docs.
-2. A tearing test: power loss during LOAD\_EK, COMMIT\_EK, LOCK and SET\_SUPI, by aborting jCardSim transactions, to check the atomic state changes (LG-06).
-3. A table-driven test that makes each sub-condition of the APDU checks true on its own (full condition coverage).
-4. A small `HostCli` test that runs each subcommand against `CardSim` through a test `Transport`. That would bring the host coverage to over 90 %.
-5. Make `gradle coverage` fail below a threshold (for example 98 % merged card lines, 85 % branch outcomes), so coverage cannot silently drop.
+1. A tearing test: power loss during LOAD\_EK, COMMIT\_EK, LOCK and SET\_SUPI, by aborting jCardSim transactions, to check the atomic state changes (LG-06).
+2. A table-driven test that makes each sub-condition of the APDU checks true on its own (full condition coverage).
+3. A small `HostCli` test that runs each subcommand against `CardSim` through a test `Transport`. That would bring the host coverage to over 90 %.
+4. Make `gradle coverage` fail below a threshold (for example 98 % merged card lines, 90 % branch outcomes), so coverage cannot silently drop.
+
+The cleanup this report first recommended (debug code out of V2, V2 helpers out of V1, dead methods removed) is done; see *Uncovered code analysis*.
